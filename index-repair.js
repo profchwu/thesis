@@ -6,7 +6,7 @@ const attr=(p,k)=>p.getAttributeNS(W,k);
 const txt=p=>nodes(p,'t').map(n=>n.textContent).join('').trim();
 const normalize=t=>t.normalize('NFKC').replace(/\s+/g,'');
 const caption=t=>normalize(t).match(/^([表圖])(\d+)[‐‑‒–—－.-]+(\d+)/);
-export function repairIndexes(doc,paragraphs,start) {
+export function repairIndexes(doc,paragraphs,start,profile) {
   const changes=[];
   const front=paragraphs.slice(0,start);
   const body=paragraphs.slice(start).filter(p=>p.parentElement.localName==='body');
@@ -33,6 +33,7 @@ export function repairIndexes(doc,paragraphs,start) {
     }
   }
   for(const [label,group] of [['表','T'],['圖','F']]){
+    if(profile&&!profile[label==='表'?32:33])continue;
     const targets=fields.filter(p=>new RegExp('\\\\c\\s*"'+label+'"').test(instruction(p)));
     if(!targets.length||new RegExp('\\bSEQ\\s+"?'+label).test(existing)||new RegExp('\\\\f\\s+'+group+'\\b','i').test(existing))continue;
     const keys=new Set(front.map(p=>caption(txt(p))).filter(m=>m?.[1]===label).map(m=>m.slice(1).join(':')));
@@ -51,7 +52,7 @@ export function repairIndexes(doc,paragraphs,start) {
     changes.push(label+'目錄已連結 '+found.size+' 個手動編號標題，Word 更新時可重新計算頁碼。');
   }
   const main=fields.find(p=>/\\o\s+"/.test(instruction(p)));
-  if(main&&brokenLinks&&!/\\f\s+M\b/i.test(existing)){
+  if((!profile||profile[31])&&main&&brokenLinks&&!/\\f\s+M\b/i.test(existing)){
     const entries=[];
     const chapter=/^第[壹貳參肆伍一二三四五六七八九十\d]+章/;
     const section=/^第[一二三四五六七八九十\d]+節/;

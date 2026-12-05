@@ -1,0 +1,32 @@
+import {names} from './structure.js';
+
+const keys=['paper','top','bottom','left','right','coverMargins','coverMargins','coverMargins','coverMargins','cjk','latin','size','line'];
+const labels=['紙張','正文上邊界','正文下邊界','正文左邊界','正文右邊界','封面上邊界','封面下邊界','封面左邊界','封面右邊界','正文字型（中文）','正文字型（西文）','正文字級','正文行距',...names];
+const visual=new Set([19,22,28,31,32,33,34,37,38,39]);
+function value(sample,id){
+  if(id>=14)return sample.structureProfile?.[id]?.value||'';
+  const raw=sample[keys[id-1]]?.value||'';
+  return id>=6&&id<=9?(raw.split('/')[id-6]||'').trim():String(raw);
+}
+function location(sample,id){
+  const area=id===1?'正文起始節':id<=5?'正文各節頁面設定':id<=9?'封面獨立節':id<=13?'第一章一般正文段落':'正文起點及對應標題';
+  const where=sample.structureProfile?.[id]?.at||area;
+  const positions=Array.from(where.matchAll(/第 (\d+) 段「/g),m=>m[1]);
+  if(positions.length<=3)return where;
+  return where.split('、第 ')[0]+'；其餘段號 '+positions.slice(1).join('、');
+}
+export function assess(source,output,rules,enabled){
+  return labels.map((name,index)=>{
+    const id=index+1, expected=value(source,id),actual=value(output,id);
+    const selected=id<14?!!rules[keys[index]]?.enabled:enabled.has(id);
+    const manual=visual.has(id)||!expected||!actual;
+    let status=!selected?'未選取':manual?'待人工確認':expected===actual?'符合':'不符';
+    if(id===22&&selected&&!actual&&output.structureProfile?.[22]?.missing)status='缺件';
+    return {id,name,expected,actual,selected,status,where:location(output,id)};
+  });
+}
+export function rates(rows){
+  const count=rows.filter(r=>r.expected).length;
+  const passed=rows.filter(r=>r.id!==22&&['符合','人工確認符合'].includes(r.status)).length;
+  return {recognition:count+'/40（'+(count*2.5)+'%）',achievement:passed+'/39（'+(100*passed/39).toFixed(1)+'%）'};
+}

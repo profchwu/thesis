@@ -31,3 +31,10 @@
 
 
 .revised-result{padding:12px 16px;border-left:4px solid #287b52;background:#f0f8f2}.revised-result p{font-size:15px!important;line-height:1.7!important;white-space:pre-wrap;overflow-wrap:anywhere}
+
+#audit-review { margin:8px 18px; }
+#audit-review[open] { overflow:auto; max-height:36vh; min-height:80px; }
+#audit-items label { display:block; margin:8px 0; overflow-wrap:anywhere; font-size:13px; }
+#audit-items select { display:block; margin:4px 0; width:auto; }
+#structure-source li { margin-block:5px; overflow-wrap:anywhere; }
+#structure-source li label { cursor:pointer; }

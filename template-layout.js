@@ -36,6 +36,7 @@ export function sampleRules(doc, styles) {
   const size = first(section,'pgSz');
   const dims = ['w','h'].map(k => Number(value(size,k))).sort((a,b)=>a-b);
   if (Math.abs(dims[0]-11906)<8 && Math.abs(dims[1]-16838)<8) record('paper','A4','正文第一節紙張');
+  if (Math.abs(dims[0]-12240)<8 && Math.abs(dims[1]-15840)<8) record('paper','Letter','正文第一節紙張');
   for (const key of ['top','bottom','left','right']) {
     const raw=value(first(section,'pgMar'),key);
     if(raw && Number.isFinite(Number(raw))) record(key,Math.round(Number(raw)*2.54/1440*100)/100,'正文第一節邊界');

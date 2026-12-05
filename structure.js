@@ -51,6 +51,10 @@ export async function structure(doc,styles,start,zip){
   const approval=find(front,/審定書|考試審核表/);
   add(22,approval?'考試審定書':'',approval,'封面後、摘要前；影像頁須核對簽署');
   for(const [id,p,val] of [[23,zh,'摘要'],[24,zkey,'關鍵詞'],[25,en,'ABSTRACT'],[26,ekey,'Keywords']])add(id,p?val:'',p,id<25?'中文摘要區':'英文摘要區');
+  if(zh&&degree&&!approval){
+    const frontPages=front.slice(front.indexOf(degree)+1,front.indexOf(zh));
+    out[22].missing=!frontPages.some(pic)&&!frontPages.some(p=>/口試委員|考試委員|學位考試/.test(text(p)));
+  }
   const sequence=[zh,en,...dirs];
   add(27,sequence.every(Boolean)?sequence.slice().sort((a,b)=>number.get(a)-number.get(b)).map(p=>text(p).toUpperCase()).join(' → '):'',sequence,'摘要至正文之間');
   const coverSec=secs[0],rels=zip.file('word/_rels/document.xml.rels');
