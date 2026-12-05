@@ -1,0 +1,64 @@
+/* Shared editorial workspace */
+:root { --ink:#182f39; --accent:#135c60; --line:#cdd7d7; --paper:#fafaf6; --muted:#53666a; color:var(--ink); background:var(--paper); font-family:"DM Sans","Microsoft JhengHei",sans-serif }
+body {background:var(--paper)}
+header {height:auto; min-height:72px; padding:12px clamp(16px,4vw,64px); gap:18px; flex-wrap:wrap}
+.author-brand .brand-icon {width:34px;height:36px;border-radius:4px 9px 4px 4px;background:var(--accent);font-family:serif}
+.author-credit {margin-left:44px}
+.header-actions {gap:7px;flex-wrap:wrap}
+.header-actions .privacy {display:none}
+header #open-ai {background:var(--ink);color:white;border-color:var(--ink)}
+main {height:auto;max-width:1536px;padding:24px clamp(14px,4vw,64px) 40px;gap:16px}
+.studio-title {display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+.studio-title h1 {font-family:"Source Han Serif TC","PMingLiU",serif;letter-spacing:.035em;font-size:clamp(26px,3vw,42px);margin:0}
+.studio-title p {color:var(--muted);font-size:14px;margin:0}
+.steps {gap:0;overflow:hidden;border:1px solid var(--line);border-radius:10px}
+.steps li:nth-child(n) {border:0;border-radius:0;border-inline-end:1px solid var(--line);background:#f1f4f1;color:var(--muted);box-shadow:none}
+.steps li.active {background:var(--ink);color:white}
+.steps li.active small,.steps li.active .stage-state {color:white}
+.steps li.active>b {color:var(--ink)}
+.steps li.ai-step {background:#e7eded}
+main .panel,main .import-panel {border:1px solid var(--line);border-radius:12px;background:white;box-shadow:0 3px 12px #142d3310}
+main .import-panel {padding:16px 20px}
+main .import-panel .section-title {display:flex;padding:0 0 12px;background:transparent;border:0}
+main .workspace .section-title {background:#edf2ef;color:var(--ink);padding:14px 18px}
+main .import-panel .drop {min-height:95px;background:#f7faf8;border:1px dashed #809f9e;border-radius:8px}
+main .drop:hover,main .drop:focus-within {background:#e9f4ee;outline:2px solid var(--accent);outline-offset:1px}
+main .workspace {align-items:stretch;grid-template-columns:minmax(0,1.22fr) minmax(0,1fr)}
+main .workspace .panel {height:100%;min-width:0}
+main .panel-scroll {overflow:visible}
+main .rule {background:#fafbf9;border-color:var(--line)}
+main .primary,#ai-dialog .primary {background:var(--accent);color:white;border-color:var(--accent)}
+main .empty-content {min-height:245px;justify-content:center}
+main .empty-mark {border-radius:4px;background:#e5efec;color:var(--accent)}
+button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible {outline:3px solid #328989;outline-offset:2px}
+#ai-dialog {border:0;border-radius:14px;width:min(1120px,96vw);padding:0;max-height:93dvh;color:var(--ink)}
+#ai-dialog[open] {display:grid;grid-template-columns:165px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+#ai-dialog .ai-heading {grid-column:1/-1;background:var(--ink);color:white;padding:16px 22px}
+#ai-dialog .ai-heading .help {color:#d9e8e6}
+#ai-dialog .ai-tabs {grid-row:2;display:flex;flex-direction:column;align-items:stretch;justify-content:start;background:#edf2ef;padding:16px 10px;border:0}
+#ai-dialog .ai-tabs button {text-align:left;background:transparent;border:0;border-radius:6px;padding:10px;color:var(--ink);white-space:normal}
+#ai-dialog .ai-tabs button[aria-pressed=true] {background:var(--accent);color:white}
+#ai-dialog [data-ai-panel] {grid-row:2;grid-column:2;overflow:auto;max-height:66dvh;padding:18px 22px}
+#ai-dialog .ai-footer {grid-column:1/-1;background:#f3f6f3;border-top:1px solid var(--line);margin:0}
+#ai-options {min-width:0;border:1px solid var(--line);border-radius:9px;padding:14px}
+#ai-options legend {padding:0 6px;font-weight:700}
+.model-history {margin:12px 0;padding:10px 0;border-block:1px solid var(--line)}
+.model-history summary {cursor:pointer;font-size:14px;font-weight:600}
+#ai-dialog .ai-modules>div {background:#f2f6f3;border:1px solid var(--line);border-radius:8px;padding:12px}
+@media(max-width:900px){
+  main .workspace {grid-template-columns:minmax(0,1fr)}
+  .studio-title {gap:4px}
+  .steps {grid-template-columns:1fr 1fr}
+  header {align-items:flex-start}
+}
+@media(max-width:700px){
+  main {padding-top:15px}
+  .header-actions {width:100%}
+  .studio-title {display:block}
+  #ai-dialog[open] {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}
+  #ai-dialog .ai-tabs {grid-row:2;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;padding:6px}
+  #ai-dialog .ai-tabs button {flex:none}
+  #ai-dialog [data-ai-panel] {grid-column:1;grid-row:3;max-height:55dvh;padding:12px}
+  #ai-dialog .ai-footer {flex-wrap:wrap;padding:8px}
+  #ai-options {padding:8px}
+}
