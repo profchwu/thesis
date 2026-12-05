@@ -44,8 +44,13 @@ export async function structure(doc,styles,start,zip){
   const align=coverRows.map(p=>attr(one(pr(p),'jc'),'val'));
   add(17,align[0]&&align.every(x=>x===align[0])?align[0]:'',coverRows,'封面前三行');
   add(18,degree?text(degree):'',degree,'封面學位名稱');
-  const bilingual=titles.some(p=>/[\u3400-\u9fff]/.test(text(p)))&&titles.some(p=>/[a-z]{3}/i.test(text(p))&&!/^[x-]+$/i.test(text(p)));
-  add(19,bilingual?'中英文':null,titles,'封面學位名稱與研究生之間');
+  const titleTexts=titles.map(word).map(t=>t.normalize('NFKC').trim()).filter(t=>!/^[-\sXx＿_]+$/.test(t));
+  const chinese=titleTexts.some(t=>/[\u3400-\u9fff]/.test(t));
+  const english=titleTexts.some(t=>!/[\u3400-\u9fff]/.test(t)&&/[a-wyz]/i.test(t)&&/[a-z]{2}/i.test(t));
+  add(19,chinese&&english?'中英文':'',titles,'封面學位名稱與研究生之間');
+  out[19].verified=chinese&&english;
+  if(degree&&author&&!english&&chinese)out[19].absent='缺英文題名';
+  if(degree&&author&&!chinese&&english)out[19].absent='缺中文題名';
   add(20,author&&advisor?'研究生、指導教授':'',[author,advisor],'封面作者欄');
   const date=find(cover,/中華民國\d+年\d+月/);add(21,date?'民國年月':'',date,'封面下方');
   const approval=find(front,/審定書|考試審核表/);
@@ -113,7 +118,6 @@ export async function structure(doc,styles,start,zip){
     return false;
   };
   out[34].verified=ch.length>0&&ch.every(explicitBreak);
-  out[19].verified=bilingual&&titles.some(p=>/^[A-Za-z][A-Za-z ,:'’–-]+/.test(word(p))&&!/[㐀-鿿]/.test(word(p)));
   const nearFig=figs.find(p=>direct.slice(Math.max(0,direct.indexOf(p)-3),direct.indexOf(p)).some(pic));
   add(38,nearFig?'圖在前，圖說在後':'',figs,'正文各圖說');
   out[38].flow=figs.map(p=>{
