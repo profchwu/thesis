@@ -19,7 +19,7 @@ export async function structure(doc,styles,start,zip){
   const findAll=(list,re)=>list.filter(p=>re.test(text(p)));
   const pr=p=>one(p,'pPr'),styleId=p=>attr(one(pr(p),'pStyle'),'val');
   const styleMap=new Map(all(styles,'style').map(s=>[attr(s,'styleId'),s]));
-  const styleName=p=>attr(one(styleMap.get(styleId(p)),'name'),'val')||'';
+  const styleName=p=>{let st=styleMap.get(styleId(p));if(/^ThesisIndex/.test(styleId(p)))st=styleMap.get(attr(one(st,'basedOn'),'val'));return attr(one(st,'name'),'val')||'';};
   const secs=all(doc,'sectPr').filter(s=>s.parentElement.localName!=='sectPrChange');
   const sec=p=>secs.find(s=>s.parentElement.localName==='body'||number.get(s.parentElement.parentElement)>=number.get(p));
   const cover=front.filter(p=>sec(p)===secs[0]), school=find(cover,/大學$/),degree=find(cover,/^[碩博]士論文/);
@@ -69,20 +69,67 @@ export async function structure(doc,styles,start,zip){
     }
     add(28,known&&!/\bPAGE\b/i.test(fields)?'無 PAGE 欄位':'',school,'封面頁首與頁尾');
   }
+  if(out[28]?.value){
+    // A blank effective header/footer also excludes literal, manually typed page numbers.
+    const refs=Array.from(coverSec.children).filter(r=>['footerReference','headerReference'].includes(r.localName)&&attr(r,'type')===(one(coverSec,'titlePg')?'first':'default'));
+    const relDoc=new DOMParser().parseFromString(await rels.async('string'),'application/xml');
+    out[28].verified=true;
+    for(const ref of refs){
+      const target=Array.from(relDoc.documentElement.children).find(r=>r.getAttribute('Id')===ref.getAttributeNS(R,'id'))?.getAttribute('Target');
+      const part=target&&zip.file(target.startsWith('/')?target.slice(1):'word/'+target);
+      if(!part){out[28].verified=false;break;}
+      const tree=new DOMParser().parseFromString(await part.async('string'),'application/xml');
+      if(word(tree)||pic(tree)||all(tree,'fldSimple').length||all(tree,'instrText').length)out[28].verified=false;
+    }
+  }
   const pageType=p=>one(sec(p),'pgNumType');
   add(29,zh?attr(pageType(zh),'fmt'):'',zh,'中文摘要起始節');
   const bp=pageType(body[0]);add(30,bp?(attr(bp,'fmt')||'decimal')+'/'+(attr(bp,'start')||'續編'):'',body[0],'正文第一節');
   dirs.forEach((p,i)=>{const end=dirs[i+1]||body[0];const entries=p?front.filter(q=>number.get(q)>number.get(p)&&number.get(q)<number.get(end)):[];const has=entries.some(q=>all(q,'instrText').some(t=>/\bTOC\b/i.test(t.textContent))||all(q,'tab').length&&/\d+$/.test(text(q)));add(31+i,has?'目錄與對應頁碼':'',p,'摘要後、第一章前');});
+  // Keep the independent manuscript targets for checking the actual PDF page numbers.
+  const anchors=[...body.filter(p=>word(p).length>50)].filter((p,i,a)=>i===0||i===Math.floor(a.length/2)||i===a.length-1).map(p=>compact(word(p)).slice(0,32));
+  out[31].identity=anchors;
+  for(const [i,set] of [[31,[zh,en,...ch,...sub,ref,...findAll(body,/^附錄[一二三四五六七八九十0-9]/)]],[32,tabs],[33,figs]]){
+    const group={31:'M',32:'T',33:'F'}[i];
+    const tagged=direct.filter(p=>(styleId(p)||'').startsWith('ThesisIndex'+group));
+    out[i].targets=(tagged.length?tagged:set.filter(Boolean)).map(word);
+  }
   function breaks(p){const i=direct.indexOf(p);return all(p,'lastRenderedPageBreak').length||one(pr(p),'pageBreakBefore')||direct.slice(Math.max(0,i-3),i).some(q=>!text(q)&&(all(q,'sectPr').length||all(q,'br').some(b=>attr(b,'type')==='page')));}
   add(34,ch.length>1&&ch.filter(breaks).length>=2?'章首另頁':'',ch,'正文各章標題');
   add(35,ref&&appendix&&number.get(ref)<number.get(appendix)?'參考文獻 → 附錄':'',[ref,appendix],'正文末章之後');
   add(36,appendix?'附錄':'',appendix,'文獻之後');
   const level=p=>attr(one(pr(p),'outlineLvl'),'val')??attr(one(one(styleMap.get(styleId(p)),'pPr'),'outlineLvl'),'val');
   add(37,ch.length&&sub.length&&level(ch[0])==='0'&&level(sub[0])==='1'?'1 / 2':'',[ch[0],sub[0]],'正文各章與各節');
+  out[37].verified=ch.length>0&&sub.length>0&&ch.every(p=>level(p)==='0')&&sub.every(p=>level(p)==='1');
+  const explicitBreak=p=>{
+    const val=one(pr(p),'pageBreakBefore');
+    if(val&&!['0','off','false'].includes(attr(val,'val')))return true;
+    for(let q=p.previousElementSibling;q&&q.localName==='p';q=q.previousElementSibling){
+      const sect=one(pr(q),'sectPr');
+      if(sect)return !['continuous','nextColumn'].includes(attr(one(sect,'type'),'val'));
+      if(text(q)||pic(q))break;
+      if(all(q,'br').some(b=>attr(b,'type')==='page'))return true;
+    }
+    return false;
+  };
+  out[34].verified=ch.length>0&&ch.every(explicitBreak);
+  out[19].verified=bilingual&&titles.some(p=>/^[A-Za-z][A-Za-z ,:'’–-]+/.test(word(p))&&!/[㐀-鿿]/.test(word(p)));
   const nearFig=figs.find(p=>direct.slice(Math.max(0,direct.indexOf(p)-3),direct.indexOf(p)).some(pic));
   add(38,nearFig?'圖在前，圖說在後':'',figs,'正文各圖說');
+  out[38].flow=figs.map(p=>{
+    const q=p.previousElementSibling;
+    const inline=q?.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length;
+    return {title:word(p),where:loc(p),inline:!!inline&&q.localName==='p'&&!!one(pr(q),'keepNext')&&!['0','false','off'].includes(attr(one(pr(q),'keepNext'),'val'))};
+  });
+  if(figs.length&&figs.every(p=>p.nextElementSibling?.localName==='p'&&p.nextElementSibling.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length&&one(pr(p),'keepNext')&&!['0','false','off'].includes(attr(one(pr(p),'keepNext'),'val')))){
+    out[38].value='圖說在前，圖在後';out[38].verified=true;
+  }
   const cont=ps.slice(start).filter(p=>/續下頁|[（(]續[)）]/.test(text(p)));
   add(39,cont.length?'續下頁／（續）':'',cont.length?cont:tabs,'逐表檢查跨頁列');
+  out[39].tables=all(doc,'tbl').filter(t=>t.parentElement.localName==='body').map((t,i)=>{
+    const rows=Array.from(t.children).filter(e=>e.localName==='tr');
+    return {number:i+1,rows:rows.map(r=>Array.from(r.children).filter(e=>e.localName==='tc').map(c=>compact(word(c))).filter(Boolean))};
+  });
   const groups=[find(body,/^(?:[一1][、.])?中文部[份分]/),find(body,/^(?:[二2][、.])?英文部[份分]/)];
   add(40,groups.every(Boolean)?'中文、英文':'',groups,'參考文獻區');
   return {out,ps,number,coverRows,body,ch,sub,sec,zh,styleMap,styleName,loc,figs,tabs,dirs};
@@ -138,7 +185,7 @@ export async function applyStructure(doc,styles,start,zip,profile,api) {
     }
     if(changed)changes.push('校正 '+changed+' 個章、節與誤用標題的段落層級。');
   }
-  if(selected(38)){
+  if(selected(38)==='圖在前，圖說在後'){
     for(const p of s.figs){
       let block=p.previousElementSibling;
       while(block&&['bookmarkStart','bookmarkEnd'].includes(block.localName))block=block.previousElementSibling;
@@ -146,6 +193,15 @@ export async function applyStructure(doc,styles,start,zip,profile,api) {
       const anchors=block.localName==='p'?[block]:all(block,'p').filter(q=>q.parentElement.localName==='tc');
       for(const anchor of anchors)set(ensure(ensure(anchor,'pPr'),'keepNext'),'val','1');
       locations.push(s.loc(p)+'：圖形段落與下方圖說盡量同頁。');
+    }
+  }
+  if(selected(38)==='圖說在前，圖在後'){
+    for(const p of s.figs){
+      const before=p.previousElementSibling,after=p.nextElementSibling;
+      const simple=q=>q?.localName==='p'&&!word(q)&&q.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length&&
+        !all(q,'sectPr').length&&!all(q,'bookmarkStart').length&&!all(q,'bookmarkEnd').length;
+      if(simple(before)&&!pic(after)&&!all(p,'sectPr').length){before.before(p);change(p,'依規範將圖說移至行內圖上方');}
+      if(simple(p.nextElementSibling))set(ensure(ensure(p,'pPr'),'keepNext'),'val','1');
     }
   }
   if(selected(34))for(const p of s.ch.slice(1)){

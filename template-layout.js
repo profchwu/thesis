@@ -6,11 +6,13 @@ const all = (el, key) => Array.from(el.getElementsByTagNameNS(W, key));
 const words = p => all(p, 't').map(x => x.textContent).join('').trim();
 
 export function bodyIndex(doc, styles) {
+  const baseStyles=new Map(all(styles ?? doc,'style').map(s=>[value(s,'styleId'),value(first(s,'basedOn'),'val')]));
   const names = new Map(all(styles ?? doc, 'style').map(s => [value(s,'styleId'), value(first(s,'name'),'val')]));
   const paragraphs = all(doc,'p');
   for (const [i,p] of paragraphs.entries()) {
     if (p.parentElement.localName !== 'body') continue;
-    const style = names.get(value(first(first(p,'pPr'),'pStyle'),'val')) ?? '';
+    const id=value(first(first(p,'pPr'),'pStyle'),'val');
+    const style=names.get(/^ThesisIndex/.test(id)?baseStyles.get(id):id)||'';
     if (/toc|目錄|table of figures/i.test(style) || all(p,'tab').length || all(p,'hyperlink').length) continue;
     const t = words(p).normalize('NFKC');
     if (/[.…．]{2}/.test(t)) continue;

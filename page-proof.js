@@ -1,0 +1,72 @@
+const norm=s=>s.normalize('NFKC').replace(/[‐‑‒–—－]/g,'-').replace(/\s/g,'').toUpperCase();
+const clean=s=>norm(s).replace(/[.…．·]{2,}/g,'');
+function readPage(items,height){
+  const lines=[];
+  for(const t of items.filter(t=>t.str?.trim()).sort((a,b)=>b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4])){
+    const y=t.transform[5];let line=lines.at(-1);
+    if(!line||Math.abs(line.y-y)>3){line={y,items:[]};lines.push(line);}
+    line.items.push(t);
+  }
+  for(const l of lines)l.text=norm(l.items.sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str).join(''));
+  const folios=lines.filter(l=>(l.y<height*.13||l.y>height*.87)&&/^(?:\d+|[IVXLCDM]+)$/.test(l.text));
+  const number=folios.length===1?folios[0].text:'';
+  const body=lines.filter(l=>l!==folios[0]||!number);
+  return {number,folios,lines:body,text:body.map(l=>l.text).join('')};
+}
+export async function verifyPages(file,profile){
+  const pdfjs=await import('./vendor/pdf.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;
+  const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
+  const pages=[];
+  try{for(let n=1;n<=pdf.numPages;n++){const p=await pdf.getPage(n);pages.push(readPage((await p.getTextContent()).items,p.view[3]-p.view[1]));}}
+  finally{await pdf.destroy();}
+  const manuscript=profile[31]?.identity||[];
+  const full=pages.map(p=>p.text).join('');
+  if(manuscript.length<3||!manuscript.every(t=>full.includes(norm(t))))throw Error('PDF 的正文抽樣與排版檔無法對應，請選取這次輸出的論文 PDF。');
+  const firstBody=pages.findIndex(p=>p.number==='1'&&p.lines.some(l=>/^(第[壹一1]章|緒論|CHAPTER1)/.test(l.text)));
+  if(firstBody<0)throw Error('無法定位正文第一頁，請人工確認分節及頁碼。');
+  const heads=['目錄','表目錄','圖目錄'].map(t=>pages.findIndex((p,i)=>i<firstBody&&p.lines.some(l=>l.text===t)));
+  const result={};
+  if(profile[28]?.value==='無 PAGE 欄位'&&pages[0].lines.some(l=>l.text.includes('大學'))){
+    result[28]={pass:!pages[0].folios.length,detail:pages[0].folios.length?'封面頁邊出現獨立頁碼':'封面頁首頁尾未見頁碼，Word 封面無 PAGE 欄位',where:'PDF 第 1 頁上下頁邊、Word 封面節'};
+  }
+  for(const [i,id] of [31,32,33].entries()){
+    if(profile[id]?.value!=='目錄與對應頁碼')continue;
+    const begin=heads[i],end=Math.min(firstBody,...heads.filter(n=>n>begin));
+    const directory=begin<0?'':clean(pages.slice(begin,end).map(p=>p.text).join(''));
+    const targets=profile[id].targets||[],bad=[],chapters=[],verifiedFigures=new Set();
+    for(const target of targets){
+      const title=clean(target);
+      const index=directory.indexOf(title);
+      const m=index<0?null:directory.slice(index+title.length).match(/^(\d+|[IVXLCDM]+)/);
+      const pageNo=m?.[1], matches=pages.filter((p,n)=>p.number===pageNo&&(n<begin||n>=firstBody)&&clean(p.text).includes(title));
+      if(!title||!pageNo||matches.length!==1)bad.push(target);
+      if(id===33&&matches.length===1)verifiedFigures.add(title);
+      if(id===31&&(/^(?:第[一二三四五六七八九十壹貳參肆伍\d]+章|緒論$|CHAPTER\d+)/.test(title)))chapters.push({target,ok:matches.length===1&&clean(matches[0].lines[0]?.text||'').includes(title),pageNo});
+    }
+    const where=begin>=0?'目錄 PDF 第 '+(begin+1)+'–'+end+' 頁':'前置目錄區';
+    result[id]={pass:targets.length>0&&!bad.length,detail:(targets.length-bad.length)+'/'+targets.length+' 筆目錄頁碼與實頁標題相符',where:where+(bad.length?'；待核對：'+bad.join('、'):'')};
+    if(id===33&&profile[38]?.value==='圖在前，圖說在後'){
+      const flow=profile[38].flow||[];
+      const pending=flow.filter(f=>!f.inline||!verifiedFigures.has(clean(f.title)));
+      result[38]={pass:flow.length>0&&!pending.length,detail:(flow.length-pending.length)+'/'+flow.length+' 個圖說符合行內圖在前、圖段與圖說同頁設定，且圖說頁碼吻合',where:pending.length?pending.map(f=>f.where).join('、'):'全文各圖說'};
+    }
+    if(id===31&&profile[34]?.value==='章首另頁'&&chapters.length){
+      result[34]={pass:chapters.every(c=>c.ok),detail:chapters.filter(c=>c.ok).length+'/'+chapters.length+' 章標題位於頁首',where:chapters.map(c=>c.target+'（正文 '+(c.pageNo||'?')+'）').join('、')};
+    }
+  }
+  if(profile[39]?.tables?.length&&profile[39].value==='續下頁／（續）'){
+    const pending=[];
+    for(const t of profile[39].tables){
+      // Require the complete grid text in reading order on one unique printed page.
+      const grid=t.rows.flat().map(clean).join('');
+      if(grid.length<12||pages.slice(firstBody).filter(p=>clean(p.text).includes(grid)).length!==1)pending.push(t.number);
+    }
+    const total=profile[39].tables.length;
+    const ends=pages.flatMap((p,i)=>p.text.includes('續下頁')?[i]:[]);
+    const paired=ends.length>0&&ends.every(i=>pages[i+1]?.text.includes('(續)'));
+    result[39]={pass:!pending.length&&paired,
+      detail:(total-pending.length)+'/'+total+' 個表格的完整儲存格文字可定位於單頁',where:pending.length?'待確認 Word 表格編號 '+pending.join('、'):'PDF 各續表'};
+  }
+  return result;
+}

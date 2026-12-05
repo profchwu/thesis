@@ -19,7 +19,7 @@ export function assess(source,output,rules,enabled){
   return labels.map((name,index)=>{
     const id=index+1, expected=value(source,id),actual=value(output,id);
     const selected=id<14?!!rules[keys[index]]?.enabled:enabled.has(id);
-    const manual=visual.has(id)||!expected||!actual;
+    const manual=(visual.has(id)&&!output.structureProfile?.[id]?.verified)||!expected||!actual;
     let status=!selected?'未選取':manual?'待人工確認':expected===actual?'符合':'不符';
     if(id===22&&selected&&!actual&&output.structureProfile?.[22]?.missing)status='缺件';
     return {id,name,expected,actual,selected,status,where:location(output,id)};
@@ -28,5 +28,6 @@ export function assess(source,output,rules,enabled){
 export function rates(rows){
   const count=rows.filter(r=>r.expected).length;
   const passed=rows.filter(r=>r.id!==22&&['符合','人工確認符合'].includes(r.status)).length;
-  return {recognition:count+'/40（'+(count*2.5)+'%）',achievement:passed+'/39（'+(100*passed/39).toFixed(1)+'%）'};
+  const automatic=rows.filter(r=>r.id!==22&&r.status==='符合').length;
+  return {automatic:automatic+'/39（'+(100*automatic/39).toFixed(1)+'%）',recognition:count+'/40（'+(count*2.5)+'%）',achievement:passed+'/39（'+(100*passed/39).toFixed(1)+'%）'};
 }

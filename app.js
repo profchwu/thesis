@@ -67,7 +67,8 @@ async function run(mode='preview'){if(mode==='apply'&&!plan)throw Error('請先�
 const inspected=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
 const rows=assess({...requirements.sourceRules,structureProfile:requirements.structureProfile},inspected.samples||{},rules,enabledStructure);
 reportData={original:thesis.name,source:requirements.name,date:timestamp,start,changes,warnings,rows,schoolNotes:schoolNotes(requirements.text),settings:defs.filter(([key])=>rules[key]?.enabled).map(([key,label])=>({label,...rules[key]}))};
-drawAudit(rows);
+reportData.proofProfile=inspected.samples?.structureProfile||{};
+$('#audit-pdf').value='';$('#pdf-result').textContent='';drawAudit(rows);
 reportDoc=await createLayoutReport(reportData);
 output=result.blob;report=`論文格式修改說明\n網站作者：${AUTHOR}\n免責聲明：${DISCLAIMER}\n\n論文：${thesis.name}\n格式來源：${requirements.name}\n時間：${timestamp}\n文字範圍：第 ${start+1} 個段落起（排除表格、標題、公式及圖說）\n\n已修改\n${changes.map(s=>'• '+s).join('\n')||'• 選取的設定與原檔一致，無新增修改。'}\n\n仍需確認\n${warnings.map(s=>'• '+s).join('\n')}\n\n修改位置與逐項檢核\n${result.locations.join('\n')}\n\n套用設定與來源\n${defs.filter(([key])=>rules[key]?.enabled).map(([key,label])=>`• ${label}：${rules[key].value}；${rules[key].evidence}`).join('\n')}`;for(const [selector,items]of [['#changes',changes.length?changes:['選取的設定與原檔一致，無新增修改。']],['#warnings',warnings]]){$(selector).replaceChildren(...items.map(t=>{const li=document.createElement('li');li.textContent=t;return li;}));}$('#result-summary').textContent=`已產生 ${outputNames(thesis.name).thesis}。請依修改紀錄核對封面、目錄、正文與待確認項目。`;$('#result').hidden=false;refreshChecklist('result');status('排版檔與排版報告書已準備好，可分別下載。');if(innerWidth<1000)$('#result').scrollIntoView({behavior:'smooth',block:'start'});return{changes,warnings};}finally{lock(false);}}
 $('#format').addEventListener('click',()=>run('preview').catch(e=>status(e.message,true)));
@@ -75,7 +76,7 @@ $('#confirm-format').addEventListener('click',()=>run('apply').catch(e=>status(e
 $('#back-to-rules').addEventListener('click',()=>{invalidate();$('#rules-panel').scrollIntoView({behavior:'smooth'});status('調整設定後，請重新列出預計修改項目。');});
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 $('#download').addEventListener('click',()=>{if(output)download(output,outputNames(thesis.name).thesis);});function drawAudit(rows){
- const score=()=>{const r=rates(rows);$('#audit-score').textContent='格式辨識率 '+r.recognition+'　排版達成率 '+r.achievement+'（審定書另列）';};score();
+ const score=()=>{const r=rates(rows);$('#audit-score').textContent='格式辨識率 '+r.recognition+'　自動排版達成率 '+r.automatic+'　含人工確認 '+r.achievement+'（審定書另列）';};score();
  const items=$('#audit-items');items.replaceChildren();
  for(const row of rows.filter(r=>['待人工確認','缺件'].includes(r.status))){
    const label=document.createElement('label'),select=document.createElement('select'),initial=row.status;
@@ -84,6 +85,21 @@ $('#download').addEventListener('click',()=>{if(output)download(output,outputNam
    select.id='review-'+row.id;select.addEventListener('change',()=>{row.status=select.value;reportDoc=null;score();});label.append(select);items.append(label);
  }
 }
+let proofRun=0;
+$('#audit-pdf').addEventListener('change',async e=>{
+ const data=reportData,file=e.target.files[0],run=++proofRun;if(!file||!data)return;
+ const msg=$('#pdf-result');msg.textContent='正在逐頁核對 PDF…';
+ try{
+   const {verifyPages}=await import('./page-proof.js');
+   const evidence=await verifyPages(file,data.proofProfile);
+   if(reportData!==data||run!==proofRun)return;
+   for(const [key,result] of Object.entries(evidence)){
+     const row=data.rows[Number(key)-1];if(row.expected!==({28:'無 PAGE 欄位',38:'圖在前，圖說在後',39:'續下頁／（續）',31:'目錄與對應頁碼',32:'目錄與對應頁碼',33:'目錄與對應頁碼',34:'章首另頁'})[key]||!row.selected)continue;
+     row.actual=result.detail;row.where=result.where;row.status=result.pass?'符合':'待人工確認';
+   }
+   reportDoc=null;drawAudit(data.rows);msg.textContent='已核對 '+file.name+'，結果已寫入報告。';
+ }catch(err){if(data===reportData&&run===proofRun)msg.textContent=err.message;}
+});
 $('#report-docx').addEventListener('click',async()=>{const data=reportData;if(!data)return;try{const blob=reportDoc||await createLayoutReport(structuredClone(data));if(data===reportData)download(blob,outputNames(data.original).report);}catch(e){status('無法產生排版報告書：'+e.message,true);}});
 $('#report').addEventListener('click',()=>{if(report)download(new Blob(['\ufeff'+report],{type:'text/plain;charset=utf-8'}),thesis.name.replace(/\.docx$/i,'')+'_修改說明.txt');});
 drawLibrary();drawRules();

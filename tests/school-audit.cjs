@@ -21,6 +21,14 @@ const assert=require('node:assert/strict');
     });
     assert.equal(audit.length,40);assert.equal(audit.state,'不符');assert.equal(audit.rates.recognition,'1/40（2.5%）');
     assert.equal(audit.rates.achievement,'0/39（0.0%）');
+    const parsed=await page.evaluate(async()=>{
+      const {writtenProfile}=await import('./written-profile.js');
+      return [writtenProfile('圖說應位於圖上方。表目錄須標示頁碼。'),writtenProfile('圖說應位於圖下方。')];
+    });
+    assert.equal(parsed[0][38].value,'圖說在前，圖在後');
+    assert.equal(parsed[1][38].value,'圖在前，圖說在後');
+    assert.equal(parsed[0][32].value,'目錄與對應頁碼');
+    assert.equal(parsed[1][32],undefined);
     console.log('School switching, editable controls and audit denominators passed.');
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

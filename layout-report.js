@@ -38,7 +38,7 @@ export async function createLayoutReport({ original, source, date, start, change
     paragraph('原始論文　' + original), paragraph('排版檔案　' + outputNames(original).thesis),
     paragraph('格式依據　' + source), paragraph('產生時間　' + date),
     paragraph('套用範圍　自第 ' + (start + 1) + ' 段起。分節及封面依選取規則處理。'),
-    paragraph('格式辨識率　'+scores.recognition+'　　 排版達成率　'+scores.achievement,{bold:true,size:24}),
+    paragraph('格式辨識率　'+scores.recognition+'　　 自動排版達成率　'+scores.automatic+'　　 含人工確認　'+scores.achievement,{bold:true,size:24}),
     paragraph('辨識率按 40 個共通檢核點計。排版達成率按其餘 39 項計，納入輸出抽核符合及人工確認符合；未選取、待確認及不符均不計分。各校另訂事項列於送審前確認。',{size:19}),
     paragraph('送審附件另列　考試審定書：'+attachment.status,{bold:true}),
     paragraph('核對位置　'+attachment.where,{size:19}),
