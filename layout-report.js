@@ -13,8 +13,8 @@ function escapeXml(value) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function paragraph(text, {size=20,bold=false,color='243A31',after=32,before=0,keep=false}={}) {
-  return '<w:p><w:pPr>'+(keep?'<w:keepNext/>':'')+'<w:spacing w:before="'+before+'" w:after="'+after+'" w:line="242" w:lineRule="auto"/></w:pPr><w:r><w:rPr>'+
+function paragraph(text, {size=20,bold=false,color='243A31',after=18,before=0,keep=false}={}) {
+  return '<w:p><w:pPr>'+(keep?'<w:keepNext/>':'')+'<w:spacing w:before="'+before+'" w:after="'+after+'" w:line="230" w:lineRule="auto"/></w:pPr><w:r><w:rPr>'+
     '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Microsoft JhengHei"/>'+(bold?'<w:b/>':'')+
     '<w:color w:val="'+color+'"/><w:sz w:val="'+size+'"/></w:rPr><w:t xml:space="preserve">'+escapeXml(text)+'</w:t></w:r></w:p>';
 }
@@ -42,7 +42,7 @@ function matrix(rows) {
   }
   const records=rows.map((r,i)=>{
     const finding=r.expected&&r.expected===r.actual?r.actual:'規範　'+(r.expected||'待釐清')+'；輸出　'+(r.actual||'未辨識');
-    return line([r.id+'　'+r.name,r.status,finding,compactLocation(r.where)],false,i,r.status);
+    return line([r.id+'　'+r.name,r.status,finding,compactLocation(r.status==='符合'?r.where.replace(/(第\s*\d+\s*段)「[^」]*」/g,'$1'):r.where)],false,i,r.status);
   });
   return '<w:tbl><w:tblPr><w:tblW w:w="10206" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar>'+
     ['top','bottom','left','right'].map(k=>'<w:'+k+' w:w="'+(['top','bottom'].includes(k)?35:68)+'" w:type="dxa"/>').join('')+
@@ -50,7 +50,7 @@ function matrix(rows) {
     line(['檢核項目','結果','規範與輸出','核對位置'],true,0,'')+records.join('')+'</w:tbl>';
 }
 export async function createLayoutReport({original,source,date,start,changes,settings,warnings,rows,schoolNotes=[]}){
-  const heading=t=>paragraph(t,{size:23,bold:true,color:'285B49',before:100,after:44,keep:true});
+  const heading=t=>paragraph(t,{size:23,bold:true,color:'285B49',before:76,after:32,keep:true});
   const scores=rates(rows),attachment=rows.find(r=>r.id===22);
   const body=[
     paragraph('論文排版報告書',{size:34,bold:true,color:'194938',after:64,keep:true}),
@@ -68,6 +68,6 @@ export async function createLayoutReport({original,source,date,start,changes,set
   const zip = new JSZip();
   zip.file('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   zip.file('_rels/.rels','<Relationships xmlns="'+REL+'"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  zip.file('word/document.xml','<w:document xmlns:w="'+W+'"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850"/></w:sectPr></w:body></w:document>');
+  zip.file('word/document.xml','<w:document xmlns:w="'+W+'"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="750" w:right="850" w:bottom="750" w:left="850"/></w:sectPr></w:body></w:document>');
   return zip.generateAsync({ type: 'blob', mimeType: MIME, compression: 'DEFLATE' });
 }
