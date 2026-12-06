@@ -58,11 +58,12 @@ function chapterBlocks(doc,bodyStart,includeReferences=false){
 // Paired 12-point, 1.5-spaced CJK lines measure 23.4 pt in desktop Word
 // with DFKai-SB and 25.8 pt with the bundled Noto fallback in the renderer.
 // Scale only the measurement copy. The downloaded Word retains school spacing.
-async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked){
+async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked,illustratedProse){
   const {tableChapters}=await import('./table-flow.js');
   const blocks=tableChapters(doc,new Set());
-  const nodesById=tracked?.length?nodes(doc,'p'):[];
+  const nodesById=tracked?.length||illustratedProse?.length?nodes(doc,'p'):[];
   const measured=new Set((tracked||[]).map(id=>nodesById[id-1]));
+  const illustrated=new Set((illustratedProse||[]).map(id=>nodesById[id-1]));
   if(Number.isInteger(bodyStart)){
     for(const p of chapterBlocks(doc,bodyStart,includeReferences))if(p.localName==='p')blocks.add(p);
   }
@@ -73,6 +74,15 @@ async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked)
       if(!families.length||!families.every(f=>/^(?:標楷體|DFKai-SB)$/i.test(f)))continue;
       // With 12-point tracked Kai text, the Noto proof fits about 1–2
       // fewer characters per full line. Correct the fallback copy only.
+      if(illustrated.has(p)){
+        // Compensate for the wider fallback glyphs when measuring flowing
+        // Kai prose before a chapter-ending illustration.
+        for(const run of nodes(p,'r')){
+          const pr=first(run,'rPr');
+          if(!pr||first(pr,'spacing')||!nodes(run,'t').length)continue;
+          const tracking=make(doc,'spacing');put(tracking,'val','-12');pr.append(tracking);
+        }
+      }
       if(measured.has(p)){
         for(const run of nodes(p,'r')){
           const pr=first(run,'rPr'),tracking=pr&&first(pr,'spacing');
@@ -90,7 +100,7 @@ async function measurementCopy(bytes,inlineTables,audit){
     if(!z.file(part))continue;
     const d=parse(await z.file(part).async('string'));
     if(inlineTables)for(const f of nodes(d,'tblpPr'))f.remove();
-    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences,audit?.tracked);
+    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences,audit?.tracked,audit?.illustratedProse);
     for(const f of nodes(d,'rFonts')){
       for(const [k,family] of [['ascii','Tinos'],['hAnsi','Tinos'],['eastAsia','Noto Serif TC']]){
         if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
@@ -278,20 +288,46 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
     }
     // Let prose flow between chapter, figure, section and author-defined breaks.
     let released=false;
+    const chapterBody=chapterBlocks(doc,bodyStart);
+    const flowSections=new Set();
+    const illustratedProse=new Set();
+    let sections=[],prose=[],hasObject=false;
+    for(const p of chapterBody){
+      const title=p.localName==='p'?key(text(p)):'';
+      if(/^第.{1,4}章/.test(title)){sections=[];prose=[];hasObject=false;}
+      if(!hasObject&&p.localName==='p'&&title.length>=25&&!nodes(p,'drawing').length)prose.push(p);
+      if(!hasObject&&/^第.{1,4}節/.test(title))sections.push(p);
+      if(p.localName==='tbl'||nodes(p,'drawing').length)hasObject=true;
+      if(!/^圖\d/.test(title)||!p.previousElementSibling||!nodes(p.previousElementSibling,'drawing').length)continue;
+      const next=p.nextElementSibling;
+      if(next?.localName!=='p'||!/^第.{1,4}章/.test(key(text(next)))||
+          get(first(first(next,'pPr')||next,'pageBreakBefore'),'val')!=='1')continue;
+      if(sections.some(h=>!protectedBreaks.has(h)&&get(first(properties(h),'pageBreakBefore'),'val')==='1')){
+        for(const h of sections)flowSections.add(h);
+        for(const paragraph of prose)illustratedProse.add(paragraph);
+      }
+      // The following chapter already starts a page. Avoid an additional
+      // page break at the end of the caption for the same chapter boundary.
+      const last=nodes(p,'br').at(-1);
+      if(last&&get(last,'type')==='page'&&!nodes(p,'t').some(t=>last.compareDocumentPosition(t)&4)){
+        last.remove();released=true;
+      }
+    }
     for(const p of chapterBlocks(doc,bodyStart)){
       if(p.localName!=='p'||dense.has(p)||protectedBreaks.has(p)||!text(p).trim())continue;
       const pr=first(p,'pPr'),br=pr&&first(pr,'pageBreakBefore');
       if(get(br,'val')!=='1'||nodes(p,'drawing').length||nodes(p,'sectPr').length||nodes(p,'br').length)continue;
       const title=key(text(p));
-      if(/^(?:第.{1,4}[章節]|[圖表]\d|參考文獻|附錄|APPENDIX|CHAPTER|REFERENCES)/i.test(title))continue;
+      if(!flowSections.has(p)&&/^(?:第.{1,4}[章節]|[圖表]\d|參考文獻|附錄|APPENDIX|CHAPTER|REFERENCES)/i.test(title))continue;
       br.remove();released=true;
     }
-    const measureMode=released||referenceFlow?{bodyStart,includeReferences:referenceFlow}:true;
+    const illustratedIds=paragraphs.flatMap((p,i)=>illustratedProse.has(p)?[i+1]:[]);
+    const measureMode=released||referenceFlow?{bodyStart,includeReferences:referenceFlow,illustratedProse:illustratedIds}:true;
     if(released||referenceFlow)await measureChanges(measureMode);
     const {fitProseTails}=await import('./prose-tails.js');
     const fit=await fitProseTails(doc,chapterBlocks(doc,bodyStart),layout,proof,dense);
     const finalMode=()=>fittedCount?{bodyStart,includeReferences:referenceFlow,
-      tracked:nodes(doc,'p').flatMap((p,i)=>fit.paragraphs.has(p)?[i+1]:[])}:measureMode;
+      illustratedProse:illustratedIds,tracked:nodes(doc,'p').flatMap((p,i)=>fit.paragraphs.has(p)?[i+1]:[])}:measureMode;
     if(fit.paragraphs.size){
       const old={proof,layout,finalBytes};
       fittedCount=fit.paragraphs.size;
