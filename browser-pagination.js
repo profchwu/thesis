@@ -1,0 +1,154 @@
+const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const url=name=>new URL('./vendor/pagination/'+name,import.meta.url).href;
+const nodes=(p,k)=>Array.from(p.getElementsByTagNameNS(W,k));
+const get=(p,k)=>p?.getAttributeNS(W,k);
+const put=(p,k,v)=>p.setAttributeNS(W,'w:'+k,v);
+const key=s=>s.normalize('NFKC').replace(/\s/g,'').toUpperCase();
+const parse=s=>new DOMParser().parseFromString(s,'application/xml');
+const serialize=d=>new XMLSerializer().serializeToString(d);
+const zipBytes=z=>z.generateAsync({type:'uint8array',compression:'DEFLATE'});
+const make=(d,k)=>d.createElementNS(W,'w:'+k);
+const first=(p,k)=>Array.from(p.children).find(e=>e.namespaceURI===W&&e.localName===k);
+const text=p=>nodes(p,'t').map(t=>t.textContent).join('');
+function properties(p){
+  let pr=first(p,'pPr');
+  if(!pr){pr=make(p.ownerDocument,'pPr');p.prepend(pr);}
+  return pr;
+}
+function pageBreak(p){
+  const pr=properties(p);
+  let br=first(pr,'pageBreakBefore');
+  if(!br){
+    br=make(p.ownerDocument,'pageBreakBefore');
+    pr.insertBefore(br,Array.from(pr.children).find(n=>!['pStyle','keepNext','keepLines'].includes(n.localName))||null);
+  }
+  put(br,'val','1');
+}
+async function measurementCopy(bytes,inlineTables){
+  const z=await JSZip.loadAsync(bytes);
+  for(const part of ['word/document.xml','word/styles.xml']){
+    if(!z.file(part))continue;
+    const d=parse(await z.file(part).async('string'));
+    if(inlineTables)for(const f of nodes(d,'tblpPr'))f.remove();
+    for(const f of nodes(d,'rFonts')){
+      for(const [k,family] of [['ascii','Tinos'],['hAnsi','Tinos'],['eastAsia','Noto Serif TC']]){
+        if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
+      }
+    }
+    z.file(part,serialize(d));
+  }
+  return zipBytes(z);
+}
+async function render(bytes,fonts,inlineTables){
+  const {WorkerBrowserConverter,createWasmPaths}=await import('./vendor/pagination/browser.js');
+  const converter=new WorkerBrowserConverter({...createWasmPaths(url('')),browserWorkerJs:url('browser.worker.global.js'),
+    fonts:fonts.map(f=>({filename:f.filename,data:f.data.slice(0)}))});
+  let timer;
+  try{
+    const run=async()=>{
+      await converter.initialize();
+      const data=await measurementCopy(bytes,inlineTables);
+      const result=await converter.convert(data,{outputFormat:'pdf'},'thesis.docx');
+      return new Blob([result.data],{type:'application/pdf'});
+    };
+    return await Promise.race([run(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('分頁引擎逾時，無法確認這份稿件的頁碼。')),180000);})]);
+  }finally{
+    clearTimeout(timer);
+    // Discard the dedicated WASM heap, including when a conversion times out.
+    converter.worker?.terminate();
+  }
+}
+async function placePageStarts(doc,bodyStart,pdfFile){
+  const pdfjs=await import('./vendor/pdf.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;
+  const pdf=await pdfjs.getDocument({data:new Uint8Array(await pdfFile.arrayBuffer()),isEvalSupported:false}).promise;
+  try{
+    const blocks=Array.from(nodes(doc,'body')[0].children);
+    const body=nodes(doc,'p')[bodyStart],from=blocks.indexOf(body);
+    if(from<0)throw Error('找不到正文起點，請核對正文起始段落。');
+    const labels=blocks.map(p=>p.localName==='p'?key(text(p)).slice(0,34):'');
+    const opening=labels.slice(from+1).find(s=>s.length>=20);
+    let inBody=false,prior=from-1,lastPosition=null;
+    for(let n=1;n<=pdf.numPages;n++){
+      const page=await pdf.getPage(n),items=(await page.getTextContent()).items;
+      const chunks=items.map(t=>key(t.str||'')),pageText=chunks.join('');
+      if(!inBody&&(/^1(?:第[一壹1]章|CHAPTER(?:1|ONE)|緒論)/.test(pageText)||
+        (opening&&labels[from]&&pageText.includes(labels[from])&&pageText.includes(opening))))inBody=true;
+      if(!inBody)continue;
+      const height=page.view[3]-page.view[1],offsets=[];
+      let total=0;
+      for(const s of chunks){offsets.push(total);total+=s.length;}
+      let lastOffset=-1;
+      for(let i=Math.max(from,prior+1);i<blocks.length;i++){
+        if(labels[i].length<5)continue;
+        const at=pageText.indexOf(labels[i],lastOffset+1);
+        if(at<0)continue;
+        const item=items[offsets.findLastIndex(offset=>offset<=at)];
+        if(!item?.transform)continue;
+        // Reserve space for different Word line metrics and caption reflow.
+        const position=n+(.915*height-item.transform[5])/(.82*height);
+        if(lastPosition!==null&&position-lastPosition>3&&i-prior>20)continue;
+        lastOffset=at;prior=i;
+        if(lastPosition===null){lastPosition=position;continue;}
+        if(position-lastPosition<.61)continue;
+        lastPosition=position;
+        const p=blocks[i],q=p.previousElementSibling;
+        pageBreak(q?.localName==='p'&&nodes(q,'drawing').length&&nodes(q,'keepNext').length?q:p);
+      }
+    }
+    if(!inBody)throw Error('分頁引擎無法定位正文第一頁。');
+  }finally{await pdf.destroy();}
+}
+function stabilizeObjects(doc,bodyStart){
+  const body=nodes(doc,'body')[0],blocks=Array.from(body.children);
+  const from=blocks.indexOf(nodes(doc,'p')[bodyStart]);
+  const content=blocks.slice(from);
+  for(const block of content){
+    if(block.localName==='tbl')for(const floating of nodes(block,'tblpPr'))floating.remove();
+  }
+  for(const p of content){
+    const tbl=p.previousElementSibling;
+    if(p.localName!=='p'||get(first(properties(p),'pageBreakBefore'),'val')!=='1'||tbl?.localName!=='tbl'||!nodes(tbl,'drawing').length||!/^圖\s*\d/.test(text(p).trim()))continue;
+    let spacer=tbl.previousElementSibling;
+    if(spacer?.localName!=='p'||text(spacer).trim()){spacer=make(doc,'p');tbl.before(spacer);}
+    first(properties(p),'pageBreakBefore').remove();pageBreak(spacer);
+    const pr=properties(spacer),spacing=first(pr,'spacing')||make(doc,'spacing');
+    put(spacing,'lineRule','exact');put(spacing,'line','20');if(!spacing.parentNode)pr.append(spacing);
+  }
+  let afterObject=false;
+  for(const p of content){
+    const pr=first(p,'pPr'),br=pr&&first(pr,'pageBreakBefore');
+    if(br&&get(br,'val')!=='0')afterObject=false;
+    if(p.localName==='tbl'||nodes(p,'drawing').length)afterObject=true;
+    if(afterObject&&pr&&get(first(pr,'pStyle'),'val')?.startsWith('ThesisIndexM')&&/^第[一二三四五六七八九十0-9]+節/.test(text(p).trim())){
+      pageBreak(p);afterObject=false;
+    }
+  }
+  for(const p of content){
+    const br=p.localName==='p'&&first(properties(p),'pageBreakBefore');
+    if(!br||get(br,'val')==='0')continue;
+    for(let q=p.previousElementSibling;q?.localName==='p';q=p.previousElementSibling){
+      if(Array.from(q.children).some(n=>n.localName!=='pPr')||nodes(q,'sectPr').length)break;
+      q.remove();
+    }
+  }
+}
+export async function paginateWord(blob,bodyStart,progress){
+  if(!globalThis.crossOriginIsolated)throw Error('瀏覽器尚未啟用分頁引擎。請重新載入本頁後重試。');
+  const loadFont=async filename=>{
+    const res=await fetch(url(filename));if(!res.ok)throw Error('分頁字型載入失敗。');
+    return {filename,data:await res.arrayBuffer()};
+  };
+  const fonts=await Promise.all(['NotoSerifTC.ttf','Tinos-Regular.ttf'].map(loadFont));
+  const bytes=new Uint8Array(await blob.arrayBuffer()),zip=await JSZip.loadAsync(bytes);
+  const doc=parse(await zip.file('word/document.xml').async('string'));
+  progress('正在瀏覽器量測正文與圖表。首次使用需載入約 95 MB 的分頁引擎和字型…');
+  const firstPass=await render(bytes,fonts,true);
+  await placePageStarts(doc,bodyStart,firstPass);
+  stabilizeObjects(doc,bodyStart);
+  zip.file('word/document.xml',serialize(doc));
+  const finalBytes=await zipBytes(zip);
+  progress('正在核對三份目錄，將實頁寫回 Word…');
+  const proof=await render(finalBytes,fonts,false);
+  return {word:new Blob([finalBytes],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};
+}

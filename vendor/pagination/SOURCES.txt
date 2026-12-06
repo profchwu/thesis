@@ -1,0 +1,10 @@
+分頁引擎及字型來源
+
+LibreOffice WebAssembly 及 JavaScript 轉接程式來自 @matbee/libreoffice-converter。
+原始碼：https://github.com/matbeedotcom/libreoffice-document-converter
+LibreOffice 原始碼：https://github.com/LibreOffice/core
+本目錄的 soffice.wasm.gz 和 soffice.data.gz 為上游二進位資源的 gzip 壓縮版本。
+
+Noto Serif TC：https://github.com/google/fonts/tree/main/ofl/notoseriftc
+Tinos：https://github.com/google/fonts/tree/main/ofl/tinos
+字型授權請參閱 Noto-OFL.txt 和 Tinos-OFL.txt。這兩套字型僅用於瀏覽器內部量測。

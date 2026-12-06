@@ -2,6 +2,7 @@ import {embedLinkedCharts} from './chart-data.js';
 import {prepareTables} from './continuation.js';
 import {structure,applyStructure} from './structure.js';
 import {repairIndexes} from './index-repair.js';
+import {linkIndexPages} from './verified-indexes.js';
 import {bodyIndex, sampleRules} from './template-layout.js';
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',REL='http://schemas.openxmlformats.org/package/2006/relationships',CT='http://schemas.openxmlformats.org/package/2006/content-types';
 const elements=(node,name)=>Array.from(node.getElementsByTagNameNS(W,name));
@@ -80,5 +81,9 @@ if(zip.file('word/settings.xml')){
   }
 }
 if(elements(doc,'t').map(n=>n.textContent).join('\u0000')!==originalText||Array.from(doc.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath')).map(xml).join('')!==originalFormula)throw Error('內容完整性檢查未通過，已停止輸出。');if(profile?.[39]?.value)prepareTables(doc,settings.tableCuts,{ensure,set,changes,warnings,locations});
+if(settings.repairIndexes && semanticStart>0){
+  const count=linkIndexPages(doc,profile);
+  if(count)changes.push('已將 '+count+' 筆目錄頁碼連至正文書籤。');
+}
 zip.file('word/document.xml',xml(doc));
 warnings.push(`文字格式處理範圍：第 ${start+1} 個段落起的 ${eligible} 個一般段落；保留 ${skipped} 個標題、表格、圖說、公式或欄位段落的原格式。`);if(start>0)warnings.push('頁面設定以「節」為單位；正文起點與前置頁若屬同一節，該節全部頁面會一併套用。');if(elements(doc,'ins').length||elements(doc,'del').length)warnings.push('文件含追蹤修訂，已保留；建議在 Word 確認修訂狀態。');warnings.push('字型須在開啟檔案的電腦上安裝，否則 Word 可能代換字型。橫向跨頁、圖表寬度及特殊章節請另行確認。');if(preview)return{changes,warnings,locations};const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE',compressionOptions:{level:6}});return{blob,changes,warnings,locations};}

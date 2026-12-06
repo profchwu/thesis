@@ -208,7 +208,10 @@ export async function applyStructure(doc,styles,start,zip,profile,api) {
       if(simple(p.nextElementSibling))set(ensure(ensure(p,'pPr'),'keepNext'),'val','1');
     }
   }
-  if(selected(34))for(const p of s.ch.slice(1)){
+  if(selected(34)==='章首另頁'&&s.ch.length&&set(ensure(ensure(s.ch[0],'pPr'),'pageBreakBefore'),'val','1')){
+    locations.push(s.loc(s.ch[0])+'：第一章另頁起');
+  }
+  if(selected(34)==='章首另頁')for(const p of s.ch.slice(1)){
     let previous=p.previousElementSibling,sectionBreak=false;
     while(previous?.localName==='p'&&!word(previous)){
       const tags=Array.from(previous.querySelectorAll('*'));

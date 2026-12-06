@@ -3,6 +3,10 @@ const all=(el,tag)=>Array.from(el.getElementsByTagNameNS(W,tag));
 const get=(el,key)=>el.getAttributeNS(W,key);
 const norm=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/[‐‑‒–—－]/g,'-').toUpperCase();
 const tag=(el,name)=>el.namespaceURI===W&&el.localName===name;
+function setInternalTarget(link,name){
+  link.removeAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
+  link.setAttributeNS(W,'w:anchor',name);
+}
 const label=p=>all(p,'t').map(n=>n.textContent).join('').trim();
 const number=/^(\d+|[IVXLCDM]+)$/;
 function entry(p){
@@ -26,6 +30,73 @@ function isSameEntry(a,b,group){
   if(section(x)&&section(x)===section(y))return true;
   if(x.replace(chapter,'')===y.replace(chapter,''))return true;
   return (['中文摘要','摘要'].includes(x)&&y==='摘要')||(['英文摘要','ABSTRACT'].includes(x)&&y==='ABSTRACT')||(/^附錄/.test(x)&&/^附錄/.test(y));
+}
+// Reconnect cached TOC rows to the corresponding manuscript paragraphs even
+// when the browser has no independently verified page number for them.
+export function linkIndexPages(doc,profile){
+  const ps=all(doc,'p').filter(p=>tag(p.parentElement,'body'));
+  let serial=all(doc,'bookmarkStart').reduce((n,b)=>Math.max(n,Number(get(b,'id'))||0),0)+1;
+  const names=new Set(all(doc,'bookmarkStart').map(b=>get(b,'name')));
+  const make=k=>doc.createElementNS(W,'w:'+k);
+  let linked=0;
+  for(const [id,group,heading] of [[31,'M','目錄'],[32,'T','表目錄'],[33,'F','圖目錄']]){
+    if(profile&&!profile[id]?.value)continue;
+    const targets=ps.filter(p=>get(all(p,'pStyle')[0]||p,'val')?.startsWith('ThesisIndex'+group));
+    const at=ps.findIndex(p=>norm(label(p))===heading);
+    if(at<0||!targets.length)continue;
+    const entries=[];
+    for(const p of ps.slice(at+1)){
+      const e=entry(p);
+      if(e)entries.push(e);else if(label(p)||entries.length)break;
+    }
+    if(entries.length!==targets.length||entries.some((e,i)=>!isSameEntry(e.title,label(targets[i]),group)))continue;
+    for(const [i,e] of entries.entries()){
+      const codes=all(e.p,'instrText').filter(c=>/\bPAGEREF\s+\S+/i.test(c.textContent));
+      let first=e.nums[0].parentElement,last=e.nums.at(-1).parentElement;
+      if(!codes.length&&tag(first,'r')&&tag(e.nums[0].previousElementSibling||first,'tab')){
+        const result=first.cloneNode(false),pr=Array.from(first.children).find(el=>tag(el,'rPr'));
+        if(pr)result.append(pr.cloneNode(true));
+        first.after(result);
+        let n=e.nums[0];
+        while(n){const next=n.nextSibling;result.append(n);n=next;}
+        first=result;last=e.nums.at(-1).parentElement;
+      }
+      const link=first.parentElement;
+      if(!codes.length&&tag(link,'hyperlink')&&last.parentElement===e.p){
+        const tail=[];
+        for(let r=link.nextElementSibling;r&&tag(r,'r');r=r.nextElementSibling){
+          if(!e.nums.some(n=>n.parentElement===r)||Array.from(r.children).some(el=>!tag(el,'rPr')&&!tag(el,'t')))break;
+          tail.push(r);if(r===last)break;
+        }
+        if(tail.at(-1)===last)link.append(...tail);
+      }
+      if(!codes.length&&(!tag(first,'r')||first.parentElement!==last.parentElement||
+        e.nums.some(n=>Array.from(n.parentElement.children).some(el=>!tag(el,'t')&&!tag(el,'rPr')))))continue;
+      const target=targets[i];
+      let name=all(target,'bookmarkStart').map(n=>get(n,'name')).find(n=>/^ThesisPage\d+x*$/.test(n));
+      if(!name){
+        name='ThesisPage'+serial;while(names.has(name))name+='x';names.add(name);
+        const start=make('bookmarkStart'),end=make('bookmarkEnd');
+        start.setAttributeNS(W,'w:name',name);start.setAttributeNS(W,'w:id',serial);end.setAttributeNS(W,'w:id',serial++);
+        const pr=Array.from(target.children).find(n=>tag(n,'pPr'));
+        target.insertBefore(start,pr?pr.nextSibling:target.firstChild);target.append(end);
+      }
+      for(const h of all(e.p,'hyperlink'))if(get(h,'anchor'))setInternalTarget(h,name);
+      if(codes.length){
+        for(const c of codes)c.textContent=c.textContent.replace(/(\bPAGEREF\s+)\S+/i,'$1'+name);
+      }else{
+        const fieldRun=(type)=>{
+          const r=make('r'),f=make('fldChar');f.setAttributeNS(W,'w:fldCharType',type);r.append(f);return r;
+        };
+        const r=make('r'),code=make('instrText');
+        code.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');
+        code.textContent=' PAGEREF '+name+' \\h ';r.append(code);
+        first.before(fieldRun('begin'),r,fieldRun('separate'));last.after(fieldRun('end'));
+      }
+      linked++;
+    }
+  }
+  return linked;
 }
 export async function writeVerifiedIndexes(blob,evidence,rows){
   const zip=await JSZip.loadAsync(await blob.arrayBuffer());
@@ -66,7 +137,7 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
       start.setAttributeNS(W,'w:id',nextId);start.setAttributeNS(W,'w:name',name);end.setAttributeNS(W,'w:id',nextId++);
       const pr=Array.from(target.children).find(n=>tag(n,'pPr'));
       target.insertBefore(start,pr?pr.nextSibling:target.firstChild);target.append(end);
-      for(const link of all(e.p,'hyperlink'))if(get(link,'anchor'))link.setAttributeNS(W,'w:anchor',name);
+      for(const link of all(e.p,'hyperlink'))if(get(link,'anchor'))setInternalTarget(link,name);
       for(const code of all(e.p,'instrText'))code.textContent=code.textContent.replace(/(\bPAGEREF\s+)\S+/i,'$1'+name);
     }
     summary.push(entries.length);
