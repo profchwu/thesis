@@ -24,6 +24,7 @@ export function prepareTables(doc,request,api){
     while(caption?.localName==='p'&&!contents(caption)&&!caption.getElementsByTagNameNS(W,'sectPr').length)caption=caption.previousElementSibling;
     const named=caption?.localName==='p'&&tableId(contents(caption));
     const key=named||'#'+(tables.indexOf(table)+1);
+    if(api.onlyPlanned&&!breaks.has(key))continue;
     const title=named?contents(caption):contents(table.getElementsByTagNameNS(W,'tc')[0]).slice(0,40);
     if(/[（(]續[)）]/.test(title)||!title)continue;
     const rows=children(table,'tr');if(!rows.length)continue;
@@ -41,7 +42,7 @@ export function prepareTables(doc,request,api){
     while(heads<rows.length&&children(rows[heads],'tc').some(c=>{const merge=c.getElementsByTagNameNS(W,'vMerge')[0];return merge&&merge.getAttributeNS(W,'val')!=='restart';}))heads++;
     if(cuts.some((n,i)=>n<=heads||n>rows.length||(i&&n<=cuts[i-1])))throw Error('表'+key+' 的續表起始列無效；共有 '+rows.length+' 列，表頭 '+heads+' 列。');
     if(rows.slice(0,heads).some(r=>['drawing','pict','fldChar','ins','del'].some(k=>r.getElementsByTagNameNS(W,k).length)))throw Error('表'+key+' 表頭含物件或欄位，請在 Word 分表。');
-    if(caption?.localName==='p'){
+    if(caption?.localName==='p'&&(named||!api.onlyPlanned)){
       set(ensure(ensure(caption,'pPr'),'pageBreakBefore'),'val','1');
       set(ensure(ensure(caption,'pPr'),'keepNext'),'val','1');
     }
@@ -51,7 +52,12 @@ export function prepareTables(doc,request,api){
       if(children(tail,'tc').some(c=>{const merge=c.getElementsByTagNameNS(W,'vMerge')[0];return merge&&merge.getAttributeNS(W,'val')!=='restart';}))throw Error('表'+key+' 第 '+cut+' 列在合併儲存格中，請選群組起始列。');
       const next=table.cloneNode(false);
       for(const child of Array.from(table.children).filter(c=>['tblPr','tblGrid'].includes(c.localName)))next.append(child.cloneNode(true));
-      for(const row of rows.slice(0,heads)){const copy=row.cloneNode(true);for(const tag of ['bookmarkStart','bookmarkEnd'])Array.from(copy.getElementsByTagNameNS(W,tag)).forEach(n=>n.remove());next.append(copy);}
+      for(const row of rows.slice(0,heads)){const copy=row.cloneNode(true);for(const tag of ['bookmarkStart','bookmarkEnd'])Array.from(copy.getElementsByTagNameNS(W,tag)).forEach(n=>n.remove());
+        for(const para of copy.getElementsByTagNameNS(W,'p')){
+          const w14='http://schemas.microsoft.com/office/word/2010/wordml';
+          para.removeAttributeNS(w14,'paraId');para.removeAttributeNS(w14,'textId');
+        }
+        next.append(copy);}
       let move=tail;while(move){const sibling=move.nextElementSibling;next.append(move);move=sibling;}
       table.after(newText(doc,'（續下頁）'),newText(doc,title+'（續）',true),next);parts.push(next);
     }
@@ -63,4 +69,42 @@ export function prepareTables(doc,request,api){
   }
   if(breaks.size)throw Error('找不到可分表的標題：'+[...breaks.keys()].join('、'));
   if(packed)locations.push('設定 '+packed+' 個短表的列盡量同頁；實際分頁仍由 Word 計算。');
+}
+
+export function measuredCuts(doc,locations){
+  const tables=Array.from(doc.getElementsByTagNameNS(W,'tbl')).filter(t=>t.parentElement.localName==='body');
+  const plans=[];
+  for(const [index,table] of tables.entries()){
+    const points=locations[index+1];
+    if(!points)continue;
+    const rows=children(table,'tr');
+    if(rows.length<3||Object.keys(points.S).length!==children(rows[0],'tc').length||
+      Object.keys(points.E).length!==children(rows.at(-1),'tc').length)continue;
+    const first=Math.min(...Object.values(points.S)),last=Math.max(...Object.values(points.E));
+    if(first>=last)continue;
+    let caption=table.previousElementSibling;
+    while(caption?.localName==='p'&&!contents(caption)&&!caption.getElementsByTagNameNS(W,'sectPr').length)caption=caption.previousElementSibling;
+    const id=caption?.localName==='p'&&tableId(contents(caption));
+    if(caption&&/[（(]續[)）]/.test(contents(caption)))continue;
+    const merged=row=>children(row,'tc').some(c=>{
+      const m=c.getElementsByTagNameNS(W,'vMerge')[0];return m&&m.getAttributeNS(W,'val')!=='restart';
+    });
+    let heads=0;
+    while(heads<rows.length&&rows[heads].getElementsByTagNameNS(W,'tblHeader').length)heads++;
+    heads=Math.max(heads,children(rows[0],'tc').length<children(rows[1],'tc').length&&rows[0].getElementsByTagNameNS(W,'gridSpan').length?2:1);
+    while(heads<rows.length&&merged(rows[heads]))heads++;
+    if(heads>=rows.length||rows.slice(0,heads).some(r=>['drawing','pict','fldChar','ins','del','sdt'].some(k=>r.getElementsByTagNameNS(W,k).length)))continue;
+    const cuts=[];
+    for(let page=first+1;page<=last;page++){
+      let j=rows.findIndex((r,i)=>points.R[i]>=page);
+      if(j<0)break;
+      // Leave room for the continuation line; never cut through a merged group.
+      if(j>heads+1)j--;
+      while(j>heads&&merged(rows[j]))j--;
+      if(j<=heads||merged(rows[j])||cuts.length&&j+1<=cuts.at(-1))break;
+      cuts.push(j+1);
+    }
+    if(cuts.length===last-first)plans.push((id||'#'+(index+1))+':'+cuts.join(',')+'/'+heads);
+  }
+  return plans.join(';');
 }

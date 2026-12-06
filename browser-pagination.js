@@ -1,3 +1,4 @@
+import {addMeasurementBookmarks} from './measurement-bookmarks.js';
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const url=name=>new URL('./vendor/pagination/'+name,import.meta.url).href;
 const nodes=(p,k)=>Array.from(p.getElementsByTagNameNS(W,k));
@@ -24,7 +25,7 @@ function pageBreak(p){
   }
   put(br,'val','1');
 }
-async function measurementCopy(bytes,inlineTables){
+async function measurementCopy(bytes,inlineTables,audit){
   const z=await JSZip.loadAsync(bytes);
   for(const part of ['word/document.xml','word/styles.xml']){
     if(!z.file(part))continue;
@@ -35,11 +36,12 @@ async function measurementCopy(bytes,inlineTables){
         if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
       }
     }
+    if(audit&&part==='word/document.xml')addMeasurementBookmarks(d);
     z.file(part,serialize(d));
   }
   return zipBytes(z);
 }
-async function render(bytes,fonts,inlineTables){
+async function render(bytes,fonts,inlineTables,audit=false){
   const {WorkerBrowserConverter,createWasmPaths}=await import('./vendor/pagination/browser.js');
   const converter=new WorkerBrowserConverter({...createWasmPaths(url('')),browserWorkerJs:url('browser.worker.global.js'),
     fonts:fonts.map(f=>({filename:f.filename,data:f.data.slice(0)}))});
@@ -47,7 +49,7 @@ async function render(bytes,fonts,inlineTables){
   try{
     const run=async()=>{
       await converter.initialize();
-      const data=await measurementCopy(bytes,inlineTables);
+      const data=await measurementCopy(bytes,inlineTables,audit);
       const result=await converter.convert(data,{outputFormat:'pdf'},'thesis.docx');
       return new Blob([result.data],{type:'application/pdf'});
     };
@@ -133,7 +135,7 @@ function stabilizeObjects(doc,bodyStart){
     }
   }
 }
-export async function paginateWord(blob,bodyStart,progress){
+export async function paginateWord(blob,bodyStart,progress,checkContinuation=false){
   if(!globalThis.crossOriginIsolated)throw Error('瀏覽器尚未啟用分頁引擎。請重新載入本頁後重試。');
   const loadFont=async filename=>{
     const res=await fetch(url(filename));if(!res.ok)throw Error('分頁字型載入失敗。');
@@ -144,11 +146,55 @@ export async function paginateWord(blob,bodyStart,progress){
   const doc=parse(await zip.file('word/document.xml').async('string'));
   progress('正在瀏覽器量測正文與圖表。首次使用需載入約 95 MB 的分頁引擎和字型…');
   const firstPass=await render(bytes,fonts,true);
+  const protectedBreaks=new Set(nodes(doc,'p').filter(p=>{
+    const br=first(p.firstElementChild||p,'pageBreakBefore');
+    return br&&!['0','false','off'].includes(get(br,'val'));
+  }));
   await placePageStarts(doc,bodyStart,firstPass);
   stabilizeObjects(doc,bodyStart);
   zip.file('word/document.xml',serialize(doc));
-  const finalBytes=await zipBytes(zip);
+  let finalBytes=await zipBytes(zip);
   progress('正在核對三份目錄，將實頁寫回 Word…');
-  const proof=await render(finalBytes,fonts,false);
+  let proof=await render(finalBytes,fonts,false);
+  const {compactPages}=await import('./compact-pages.js');
+  if(await compactPages(doc,proof,protectedBreaks)){
+    zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
+    progress('正在重算合併短頁後的目錄與圖表位置…');
+  }
+  proof=await render(finalBytes,fonts,false,true);
+  if(checkContinuation){
+    const {measureLayout}=await import('./measurement-bookmarks.js');
+    const {measuredCuts}=await import('./continuation.js');
+    let layout=await measureLayout(proof);
+    const paragraphs=nodes(doc,'p');
+    let moved=0;
+    for(const [id,end] of Object.entries(layout.ends)){
+      if(!Number.isInteger(layout.paragraphs[id])||layout.paragraphs[id]>=end||!layout.short.has(end))continue;
+      const p=paragraphs[Number(id)-1];
+      if(!p||p.parentElement.localName!=='body'||nodes(p,'drawing').length||nodes(p,'sectPr').length)continue;
+      let next=p.nextElementSibling;
+      while(next?.localName==='p'&&!nodes(next,'drawing').length&&!nodes(next,'sectPr').length){
+        const br=first(properties(next),'pageBreakBefore');
+        if(br&&get(br,'val')==='1'){
+          if(!protectedBreaks.has(next)){br.remove();pageBreak(p);moved++;}
+          break;
+        }
+        if(key(text(next)).length>25)break;
+        next=next.nextElementSibling;
+      }
+    }
+    if(moved){
+      zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
+      proof=await render(finalBytes,fonts,false,true);layout=await measureLayout(proof);
+    }
+    const cuts=measuredCuts(doc,layout.tables);
+    if(cuts){
+      const {applyMeasuredCuts}=await import('./engine.js');
+      applyMeasuredCuts(doc,cuts);
+      zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
+      progress('正在核對分表後的頁末提示、下一頁表頭與最終目錄…');
+      proof=await render(finalBytes,fonts,false,true);
+    }
+  }
   return {word:new Blob([finalBytes],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};
 }

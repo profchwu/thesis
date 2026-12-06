@@ -123,7 +123,21 @@ export async function structure(doc,styles,start,zip){
   out[38].flow=figs.map(p=>{
     const q=p.previousElementSibling;
     const inline=q?.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length;
-    return {title:word(p),where:loc(p),inline:!!inline&&q.localName==='p'&&!!one(pr(q),'keepNext')&&!['0','false','off'].includes(attr(one(pr(q),'keepNext'),'val'))};
+    const diagram=q?.localName==='tbl'&&pic(q)?all(q,'txbxContent'):[];
+    const labels=[...new Set(diagram.flatMap(box=>all(box,'p').map(word)).filter(t=>compact(t).length>=3))];
+    let contained=false;
+    if(labels.length){
+      const wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+      const anchors=Array.from(q.getElementsByTagNameNS(wp,'anchor'));
+      const rows=Array.from(q.children).filter(n=>n.localName==='tr');
+      const rowHeight=Number(attr(one(one(rows[0],'trPr'),'trHeight'),'val'))*635;
+      contained=rows.length===1&&rowHeight>0&&anchors.length>0&&anchors.every(a=>{
+        const v=a.getElementsByTagNameNS(wp,'positionV')[0],offset=v?.getElementsByTagNameNS(wp,'posOffset')[0];
+        const extent=a.getElementsByTagNameNS(wp,'extent')[0],y=Number(offset?.textContent),height=Number(extent?.getAttribute('cy'));
+        return v?.getAttribute('relativeFrom')==='paragraph'&&offset&&extent&&y>=0&&height>0&&y+height<=rowHeight;
+      });
+    }
+    return {title:word(p),where:loc(p),labels,contained,inline:!!inline&&q.localName==='p'&&!!one(pr(q),'keepNext')&&!['0','false','off'].includes(attr(one(pr(q),'keepNext'),'val'))};
   });
   if(figs.length&&figs.every(p=>p.nextElementSibling?.localName==='p'&&p.nextElementSibling.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length&&one(pr(p),'keepNext')&&!['0','false','off'].includes(attr(one(pr(p),'keepNext'),'val')))){
     out[38].value='圖說在前，圖在後';out[38].verified=true;
@@ -132,7 +146,21 @@ export async function structure(doc,styles,start,zip){
   add(39,cont.length?'續下頁／（續）':'',cont.length?cont:tabs,'逐表檢查跨頁列');
   out[39].tables=all(doc,'tbl').filter(t=>t.parentElement.localName==='body').map((t,i)=>{
     const rows=Array.from(t.children).filter(e=>e.localName==='tr');
-    return {number:i+1,rows:rows.map(r=>Array.from(r.children).filter(e=>e.localName==='tc').map(c=>compact(word(c))).filter(Boolean))};
+    let prev=t.previousElementSibling;
+    while(prev?.localName==='p'&&!word(prev)&&!pic(prev))prev=prev.previousElementSibling;
+    const title=prev?.localName==='p'&&/^表\s*\d/.test(word(prev))?word(prev):'';
+    let after=t.nextElementSibling;
+    while(after?.localName==='p'&&!word(after)&&!pic(after))after=after.nextElementSibling;
+    const continues=after?.localName==='p'&&compact(word(after)).includes('續下頁');
+    const continuation=prev?.localName==='p'&&/[（(]續[)）]/.test(word(prev));
+    const cells=r=>r?Array.from(r.children).filter(n=>n.localName==='tc'):[];
+    let headerCount=rows.findIndex(r=>!all(r,'tblHeader').length);
+    if(headerCount<0)headerCount=rows.length;
+    headerCount=Math.max(headerCount,cells(rows[0]).length<cells(rows[1]).length&&all(rows[0],'gridSpan').length?2:1);
+    while(headerCount<rows.length&&cells(rows[headerCount]).some(c=>{const m=all(c,'vMerge')[0];return m&&attr(m,'val')!=='restart';}))headerCount++;
+    return {number:i+1,title,continues,continuation,headerCount,firstCells:cells(rows[0]).length,lastCells:cells(rows.at(-1)).length,
+      where:title?loc(prev):loc(all(t,'p')[0]),diagram:!title&&pic(t)&&/^圖\s*\d/.test(word(t.nextElementSibling)),
+      rows:rows.map(r=>cells(r).map(c=>compact(word(c))).filter(Boolean))};
   });
   const groups=[find(body,/^(?:[一1][、.])?中文部[份分]/),find(body,/^(?:[二2][、.])?英文部[份分]/)];
   add(40,groups.every(Boolean)?'中文、英文':'',groups,'參考文獻區');

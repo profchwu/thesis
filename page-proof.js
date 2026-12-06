@@ -1,3 +1,5 @@
+import {collectDestinations,ledgerStart} from './measurement-bookmarks.js';
+import {auditTables,diagramBelow,reportPositions} from './printed-locations.js';
 const norm=s=>s.normalize('NFKC').replace(/[‐‑‒–—－]/g,'-').replace(/\s/g,'').toUpperCase();
 const clean=s=>norm(s).replace(/[.…．·]{2,}/g,'');
 function readPage(items,height){
@@ -11,14 +13,24 @@ function readPage(items,height){
   const folios=lines.filter(l=>(l.y<height*.13||l.y>height*.87)&&/^(?:\d+|[IVXLCDM]+)$/.test(l.text));
   const number=folios.length===1?folios[0].text:'';
   const body=lines.filter(l=>l!==folios[0]||!number);
-  return {number,folios,lines:body,text:body.map(l=>l.text).join('')};
+  return {number,folios,items,lines:body,text:body.map(l=>l.text).join('')};
 }
-export async function verifyPages(file,profile){
+export async function verifyPages(file,profile,{measurement=false}={}){
   const pdfjs=await import('./vendor/pdf.mjs');
   pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;
   const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
   const pages=[];
-  try{for(let n=1;n<=pdf.numPages;n++){const p=await pdf.getPage(n);pages.push(readPage((await p.getTextContent()).items,p.view[3]-p.view[1]));}}
+  let destinations=null;
+  try{
+    const auditItems={};let ledger=-1;
+    for(let n=1;n<=pdf.numPages;n++){
+      const p=await pdf.getPage(n),items=(await p.getTextContent()).items;
+      if(measurement&&ledger<0&&items.some(t=>t.str.trim()===ledgerStart))ledger=n-1;
+      if(ledger>=0)auditItems[n-1]=items;
+      else pages.push(readPage(items,p.view[3]-p.view[1]));
+    }
+    if(measurement&&ledger>=0)destinations=await collectDestinations(pdf,ledger,auditItems);
+  }
   finally{await pdf.destroy();}
   const manuscript=profile[31]?.identity||[];
   const full=pages.map(p=>p.text).join('');
@@ -64,25 +76,24 @@ export async function verifyPages(file,profile){
     result[id]={entries,pass:targets.length>0&&!bad.length,detail:(targets.length-bad.length)+'/'+targets.length+' 筆目錄頁碼與實頁標題相符',where:where+(bad.length?'；待核對：'+bad.join('、'):'')};
     if(id===33&&profile[38]?.value==='圖在前，圖說在後'){
       const flow=profile[38].flow||[];
-      const pending=flow.filter(f=>!f.inline||!verifiedFigures.has(clean(f.title)));
-      result[38]={pass:flow.length>0&&!pending.length,detail:(flow.length-pending.length)+'/'+flow.length+' 個圖說符合行內圖在前、圖段與圖說同頁設定，且圖說頁碼吻合',where:pending.length?pending.map(f=>f.where).join('、'):'全文各圖說'};
+      const where=[],pending=[];
+      for(const f of flow){
+        const entry=entries.find(e=>clean(e.title)===clean(f.title));
+        const page=entry&&pages.slice(firstBody).find(p=>p.number===entry.page);
+        const loc=(entry?'正文第 '+entry.page+' 頁，':'')+f.where;
+        if(f.labels?.length)where.push(loc);
+        if(!entry||!(f.inline||diagramBelow(f,page)))pending.push(loc);
+      }
+      result[38]={pass:flow.length>0&&!pending.length,detail:(flow.length-pending.length)+'/'+flow.length+' 個圖說通過圖下位置檢核',where:(pending.length?pending:where).join('；')||'全文各圖說'};
+
     }
     if(id===31&&profile[34]?.value==='章首另頁'&&chapters.length){
       result[34]={pass:chapters.every(c=>c.ok),detail:chapters.filter(c=>c.ok).length+'/'+chapters.length+' 章標題位於頁首',where:chapters.map(c=>c.target+'（正文 '+(c.pageNo||'?')+'）').join('、')};
     }
   }
-  if(profile[39]?.tables?.length&&profile[39].value==='續下頁／（續）'){
-    const pending=[];
-    for(const t of profile[39].tables){
-      // Require the complete grid text in reading order on one unique printed page.
-      const grid=t.rows.flat().map(clean).join('');
-      if(grid.length<12||pages.slice(firstBody).filter(p=>clean(p.text).includes(grid)).length!==1)pending.push(t.number);
-    }
-    const total=profile[39].tables.length;
-    const ends=pages.flatMap((p,i)=>p.text.includes('續下頁')?[i]:[]);
-    const paired=ends.length>0&&ends.every(i=>pages[i+1]?.text.includes('(續)'));
-    result[39]={pass:!pending.length&&paired,
-      detail:(total-pending.length)+'/'+total+' 個表格的完整儲存格文字可定位於單頁',where:pending.length?'待確認 Word 表格編號 '+pending.join('、'):'PDF 各續表'};
+  if(profile[39]?.tables?.length){
+    result[39]=auditTables(profile[39],pages,firstBody,result[32]?.entries,destinations);
   }
+  Object.defineProperty(result,'positions',{value:reportPositions(pages,firstBody,heads,profile,result,destinations)});
   return result;
 }

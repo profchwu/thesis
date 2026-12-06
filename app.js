@@ -76,7 +76,7 @@ let automaticProof=null;
 if(selected.repairIndexes && [31,32,33].some(id=>selected.structureProfile?.[id]?.value==='目錄與對應頁碼')){
   const {paginateWord}=await import('./browser-pagination.js');
   const before=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
-  const paginated=await paginateWord(result.blob,before.start,status);
+  const paginated=await paginateWord(result.blob,before.start,status,selected.structureProfile?.[39]?.value==='續下頁／（續）');
   result.blob=paginated.word;automaticProof=paginated.proof;
 }
 const inspected=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
@@ -87,7 +87,7 @@ $('#audit-pdf').value='';$('#pdf-result').textContent='';drawAudit(rows);
 output=result.blob;
 const pageSource=automaticProof||$('#source-pages').files[0];
 if(pageSource){
-  try{await applyPageProof(pageSource,reportData,++proofRun);}
+  try{await applyPageProof(pageSource,reportData,++proofRun,!!automaticProof);}
   catch(err){invalidate();throw err;}
 }
 reportDoc=await createLayoutReport(reportData);
@@ -107,9 +107,9 @@ $('#download').addEventListener('click',()=>{if(output)download(output,outputNam
  }
 }
 let proofRun=0;
-async function applyPageProof(file,data,run){
+async function applyPageProof(file,data,run,measurement=false){
    const {verifyPages}=await import('./page-proof.js');
-   const evidence=await verifyPages(file,data.proofProfile);
+   const evidence=await verifyPages(file,data.proofProfile,{measurement});
    if(reportData!==data||run!==proofRun)return;
    const {writeVerifiedIndexes}=await import('./verified-indexes.js');
    const fixed=await writeVerifiedIndexes(data.baseWord,evidence,data.rows);
@@ -119,7 +119,13 @@ async function applyPageProof(file,data,run){
    if(fixed.summary.length)data.changes.push('依「'+file.name+'」的實際分頁，在瀏覽器更新 '+fixed.summary.reduce((a,b)=>a+b,0)+' 筆目錄頁碼與內部連結。');
    for(const [key,result] of Object.entries(evidence)){
      const row=data.rows[Number(key)-1];if(row.expected!==({28:'無 PAGE 欄位',38:'圖在前，圖說在後',39:'續下頁／（續）',31:'目錄與對應頁碼',32:'目錄與對應頁碼',33:'目錄與對應頁碼',34:'章首另頁'})[key]||!row.selected)continue;
-     row.actual=result.detail;row.where=result.where;row.status=result.pass?'符合':'待人工確認';
+     row.actual=result.detail;row.where=result.where;row.status=result.pass?'符合':result.failed?'不符':'待人工確認';
+   }
+   for(const row of data.rows){
+     const page=evidence.positions?.[row.id];
+     if(!page)continue;
+     if(!row.baseLocation)row.baseLocation=row.where;
+     row.where=page+(page.includes('段）')||row.id===22||[28,31,32,33].includes(row.id)?'':'；'+row.baseLocation);
    }
    reportDoc=null;drawAudit(data.rows);$('#pdf-result').textContent='已核對 '+file.name+'。'+(fixed.summary.length?'已將 '+fixed.summary.reduce((a,b)=>a+b,0)+' 筆目錄頁碼寫入可下載的 Word。':'')+'結果已寫入報告。';
 }

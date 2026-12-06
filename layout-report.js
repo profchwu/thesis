@@ -42,7 +42,7 @@ function matrix(rows) {
   }
   const records=rows.map((r,i)=>{
     const finding=r.expected&&r.expected===r.actual?r.actual:'規範　'+(r.expected||'待釐清')+'；輸出　'+(r.actual||'未辨識');
-    return line([r.id+'　'+r.name,r.status,finding,compactLocation(r.status==='符合'?r.where.replace(/(第\s*\d+\s*段)「[^」]*」/g,'$1'):r.where)],false,i,r.status);
+    return line([r.id+'　'+r.name,r.status,finding,compactLocation(r.status==='符合'&&r.id!==38?r.where.replace(/(第\s*\d+\s*段)「[^」]*」/g,'$1'):r.where)],false,i,r.status);
   });
   return '<w:tbl><w:tblPr><w:tblW w:w="10206" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar>'+
     ['top','bottom','left','right'].map(k=>'<w:'+k+' w:w="'+(['top','bottom'].includes(k)?35:68)+'" w:type="dxa"/>').join('')+
