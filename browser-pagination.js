@@ -313,6 +313,21 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
         last.remove();released=true;
       }
     }
+    // A single-row drawing and its caption already form a kept block.
+    // Let that block use the remaining space above a generated page boundary.
+    for(const table of chapterBody){
+      if(table.localName!=='tbl'||dense.has(table)||nodes(table,'tc').length!==1||
+          !nodes(table,'drawing').length||!nodes(table,'keepNext').some(k=>!['0','off','false'].includes(get(k,'val'))))continue;
+      const spacer=table.previousElementSibling,caption=table.nextElementSibling;
+      if(spacer?.localName!=='p'||protectedBreaks.has(spacer)||text(spacer).trim()||
+          nodes(spacer,'sectPr').length||nodes(spacer,'br').length||
+          caption?.localName!=='p'||protectedBreaks.has(caption)||!/^圖\d/.test(key(text(caption))))continue;
+      const br=first(properties(spacer),'pageBreakBefore');
+      if(get(br,'val')!=='1')continue;
+      br.remove();released=true;
+      const lead=spacer.previousElementSibling;
+      if(lead?.localName==='p'&&key(text(lead)).length>=25)illustratedProse.add(lead);
+    }
     for(const p of chapterBlocks(doc,bodyStart)){
       if(p.localName!=='p'||dense.has(p)||protectedBreaks.has(p)||!text(p).trim())continue;
       const pr=first(p,'pPr'),br=pr&&first(pr,'pageBreakBefore');
@@ -321,13 +336,13 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
       if(!flowSections.has(p)&&/^(?:第.{1,4}[章節]|[圖表]\d|參考文獻|附錄|APPENDIX|CHAPTER|REFERENCES)/i.test(title))continue;
       br.remove();released=true;
     }
-    const illustratedIds=paragraphs.flatMap((p,i)=>illustratedProse.has(p)?[i+1]:[]);
-    const measureMode=released||referenceFlow?{bodyStart,includeReferences:referenceFlow,illustratedProse:illustratedIds}:true;
-    if(released||referenceFlow)await measureChanges(measureMode);
+    const illustratedIds=()=>nodes(doc,'p').flatMap((p,i)=>illustratedProse.has(p)?[i+1]:[]);
+    const measureMode=()=>released||referenceFlow?{bodyStart,includeReferences:referenceFlow,illustratedProse:illustratedIds()}:true;
+    if(released||referenceFlow)await measureChanges(measureMode());
     const {fitProseTails}=await import('./prose-tails.js');
     const fit=await fitProseTails(doc,chapterBlocks(doc,bodyStart),layout,proof,dense);
     const finalMode=()=>fittedCount?{bodyStart,includeReferences:referenceFlow,
-      illustratedProse:illustratedIds,tracked:nodes(doc,'p').flatMap((p,i)=>fit.paragraphs.has(p)?[i+1]:[])}:measureMode;
+      illustratedProse:illustratedIds(),tracked:nodes(doc,'p').flatMap((p,i)=>fit.paragraphs.has(p)?[i+1]:[])}:measureMode();
     if(fit.paragraphs.size){
       const old={proof,layout,finalBytes};
       fittedCount=fit.paragraphs.size;
