@@ -144,6 +144,21 @@ export async function structure(doc,styles,start,zip){
   }
   const cont=ps.slice(start).filter(p=>/續下頁|[（(]續[)）]/.test(text(p)));
   add(39,cont.length?'續下頁／（續）':'',cont.length?cont:tabs,'逐表檢查跨頁列');
+  // Read the effective line spacing of actual caption examples, including
+  // the paragraph style chain and Word's single-spacing document default.
+  if(styles)for(const [id,captions] of [[38,figs],[39,tabs]]){
+    const lines=new Set(captions.map(p=>{
+      const chain=[pr(p)],seen=new Set();
+      let st=styleMap.get(styleId(p))||all(styles,'style').find(s=>attr(s,'type')==='paragraph'&&attr(s,'default')==='1');
+      while(st&&!seen.has(st)){seen.add(st);chain.push(one(st,'pPr'));st=styleMap.get(attr(one(st,'basedOn'),'val'));}
+      chain.push(one(all(styles,'pPrDefault')[0],'pPr'));
+      const spacing=chain.map(c=>one(c,'spacing'));
+      const effective=k=>spacing.map(s=>attr(s,k)).find(v=>v!=null);
+      if((effective('lineRule')||'auto')!=='auto')return null;
+      return Number(effective('line')||240);
+    }));
+    if(lines.size===1&&[...lines][0]>=240&&[...lines][0]<=720)out[id].captionLine=[...lines][0];
+  }
   out[39].tables=all(doc,'tbl').filter(t=>t.parentElement.localName==='body').map((t,i)=>{
     const rows=Array.from(t.children).filter(e=>e.localName==='tr');
     let prev=t.previousElementSibling;

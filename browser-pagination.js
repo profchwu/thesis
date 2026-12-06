@@ -135,7 +135,7 @@ function stabilizeObjects(doc,bodyStart){
     }
   }
 }
-export async function paginateWord(blob,bodyStart,progress,checkContinuation=false){
+export async function paginateWord(blob,bodyStart,progress,checkContinuation=false,profile={}){
   if(!globalThis.crossOriginIsolated)throw Error('瀏覽器尚未啟用分頁引擎。請重新載入本頁後重試。');
   const loadFont=async filename=>{
     const res=await fetch(url(filename));if(!res.ok)throw Error('分頁字型載入失敗。');
@@ -161,6 +161,11 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
     zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
     progress('正在重算合併短頁後的目錄與圖表位置…');
   }
+  const {tableChapters,tidyTableSpacers,pinOverflowPages,trimPageEnds,flowClosingDiscussion}=await import('./table-flow.js');
+  const dense=checkContinuation?tableChapters(doc,protectedBreaks):new Set();
+  if(tidyTableSpacers(doc,dense,profile)){
+    zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
+  }
   proof=await render(finalBytes,fonts,false,true);
   if(checkContinuation){
     const {measureLayout}=await import('./measurement-bookmarks.js');
@@ -183,9 +188,26 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
         next=next.nextElementSibling;
       }
     }
-    if(moved){
-      zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
-      proof=await render(finalBytes,fonts,false,true);layout=await measureLayout(proof);
+    async function measureChanges(){
+      zip.file('word/document.xml',serialize(doc));
+      finalBytes=await zipBytes(zip);
+      proof=await render(finalBytes,fonts,false,true);
+      layout=await measureLayout(proof);
+    }
+    if(moved)await measureChanges();
+    if(dense.size){
+      progress('正在依版心高度合併密集圖表區，核對題注與表格位置…');
+      const {packTablePages}=await import('./table-page-packing.js');
+      if(await packTablePages(doc,proof,layout,protectedBreaks,pageBreak,dense)){
+        trimPageEnds(dense,protectedBreaks);
+        await measureChanges();
+        const pinned=pinOverflowPages(doc,dense,layout,pageBreak);
+        const reflowed=flowClosingDiscussion(dense,protectedBreaks);
+        if(pinned||reflowed){
+          trimPageEnds(dense,protectedBreaks);
+          await measureChanges();
+        }
+      }
     }
     const cuts=measuredCuts(doc,layout.tables);
     if(cuts){

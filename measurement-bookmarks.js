@@ -33,7 +33,7 @@ export function addMeasurementBookmarks(doc){
   }
   for(const [i,p] of paras.entries()){
     // Paragraph numbers are shared with the website's formatting report.
-    if(p.parentElement===body&&all(p,'t').length){
+    if(p.parentElement===body&&(all(p,'t').length||all(p,'drawing').length)){
       point(p,false,'P'+(i+1));
       if(all(p,'t').map(n=>n.textContent).join('').length>=25)point(p,true,'Q'+(i+1));
     }
@@ -57,7 +57,7 @@ export function addMeasurementBookmarks(doc){
   }
 }
 export async function collectDestinations(pdf,first,itemsByPage){
-  const result={tables:{},paragraphs:{},ends:{}},refCache=new Map();
+  const result={tables:{},paragraphs:{},tops:{},ends:{}},refCache=new Map();
   for(let i=first;i<pdf.numPages;i++){
     const p=await pdf.getPage(i+1),links=await p.getAnnotations();
     const tokens=itemsByPage[i].filter(t=>/^(T\d+[SER]\d+|[PQ]\d+)$/.test(t.str.trim()));
@@ -70,7 +70,10 @@ export async function collectDestinations(pdf,first,itemsByPage){
       const id=hits[0].str.trim(),ref=dst[0],key=typeof ref==='number'?'p'+ref:ref.num+'/'+ref.gen;
       if(!refCache.has(key))refCache.set(key,typeof ref==='number'?ref:await pdf.getPageIndex(ref));
       const n=refCache.get(key);if(n<0||n>=first)continue;
-      if(id.startsWith('P'))result.paragraphs[id.slice(1)]=n;
+      if(id.startsWith('P')){
+        result.paragraphs[id.slice(1)]=n;
+        if(dst[1]?.name==='XYZ'&&Number.isFinite(dst[3]))result.tops[id.slice(1)]=dst[3];
+      }
       else if(id.startsWith('Q'))result.ends[id.slice(1)]=n;
       else{
         const [,t,edge,cell]=id.match(/^T(\d+)([SER])(\d+)$/);

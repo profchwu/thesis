@@ -35,6 +35,10 @@ label.append(check,document.createTextNode(' '+structureNames[id-14]+'：'+(row.
 const container=$('#rules');container.replaceChildren();for(const [key,label,type,options] of defs){const rule=rules[key]??={value:'',enabled:false,evidence:''};const box=document.createElement('div');box.className='rule';const lab=document.createElement('label');lab.className='rule-label';const check=document.createElement('input');check.type='checkbox';check.checked=rule.enabled;check.id=`enable-${key}`;lab.append(check,document.createTextNode(label));const input=document.createElement(type==='select'?'select':'input');input.id=`rule-${key}`;input.setAttribute('aria-label',label);if(type==='select'){input.add(new Option('保留原格式',''));for(const v of options)input.add(new Option(v,v));}else{input.type=type;if(type==='number'){input.min=key==='size'?'6':key==='line'?'0.5':'0';input.max=key==='size'?'72':key==='line'?'4':'10';input.step='0.1';}input.placeholder='未辨識，保留原格式';}input.value=rule.value;const evidence=document.createElement('small');evidence.textContent=rule.evidence||'原文未明確辨識；如要套用，可自行指定。';check.addEventListener('change',()=>{rule.enabled=check.checked;invalidate();});input.addEventListener('input',()=>{rule.value=input.value;rule.enabled=!!input.value;check.checked=rule.enabled;rule.evidence='使用者手動指定';evidence.textContent=rule.evidence;invalidate();});const sourceDetails=document.createElement('details');sourceDetails.className='rule-evidence';const sourceSummary=document.createElement('summary');sourceSummary.textContent='來源';sourceDetails.append(sourceSummary,evidence);box.append(lab,input,sourceDetails);container.append(box);}update();}
 async function loadRules(text,name,samples={}){document.dispatchEvent(new Event('thesis-context-changed')); const {structureProfile:sampleProfile,...layout}=samples;
 const combined={...sampleProfile,...writtenProfile(text)};
+for(const id of [38,39]){
+  if(sampleProfile?.[id]?.captionLine&&combined[id]&&!combined[id].captionLine)
+    combined[id]={...combined[id],captionLine:sampleProfile[id].captionLine};
+}
 if(!combined[19]?.value&&text.replace(/\s/g,'').includes('金門大學')){
  const bytes=new TextEncoder().encode(text.normalize('NFKC').replace(/\s+/g,' ').trim());
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -76,7 +80,7 @@ let automaticProof=null;
 if(selected.repairIndexes && [31,32,33].some(id=>selected.structureProfile?.[id]?.value==='目錄與對應頁碼')){
   const {paginateWord}=await import('./browser-pagination.js');
   const before=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
-  const paginated=await paginateWord(result.blob,before.start,status,selected.structureProfile?.[39]?.value==='續下頁／（續）');
+  const paginated=await paginateWord(result.blob,before.start,status,selected.structureProfile?.[39]?.value==='續下頁／（續）',selected.structureProfile);
   result.blob=paginated.word;automaticProof=paginated.proof;
 }
 const inspected=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
