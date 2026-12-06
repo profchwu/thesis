@@ -1,3 +1,4 @@
+import {embedLinkedCharts} from './chart-data.js';
 import {prepareTables} from './continuation.js';
 import {structure,applyStructure} from './structure.js';
 import {repairIndexes} from './index-repair.js';
@@ -66,6 +67,7 @@ if(inserted+aligned>beforeFooter)locations.push(`第 ${allSections.indexOf(secti
 while(zip.file(`word/thesisFooter${footerId}.xml`))footerId++;const path=`word/thesisFooter${footerId}.xml`;let id=`rIdThesis${footerId}`;while(Array.from(rels.documentElement.children).some(n=>n.getAttribute('Id')===id))id+='x';footerId++;zip.file(path,xml(footer));if(oldPath){const oldRels=oldPath.replace(/([^/]+)$/,'_rels/$1.rels');if(zip.file(oldRels))zip.file(path.replace(/([^/]+)$/,'_rels/$1.rels'),await zip.file(oldRels).async('uint8array'));}const rel=rels.createElementNS(REL,'Relationship');rel.setAttribute('Id',id);rel.setAttribute('Type',R+'/footer');rel.setAttribute('Target',path.slice(5));rels.documentElement.append(rel);const over=types.createElementNS(CT,'Override');over.setAttribute('PartName','/'+path);over.setAttribute('ContentType','application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml');types.documentElement.append(over);let direct=elements(section,'footerReference').find(n=>attr(n,'type')===type);if(!direct){direct=doc.createElementNS(W,'w:footerReference');section.insertBefore(direct,Array.from(section.children).find(n=>!['headerReference','footerReference'].includes(n.localName))||null);set(direct,'type',type);}direct.setAttributeNS(R,'r:id',id);
 }}zip.file(relPath,xml(rels));zip.file('[Content_Types].xml',xml(types));if(inserted)changes.push(`新增${settings.page}的自動頁碼：${inserted} 個頁尾（保留原有頁尾內容）。`);if(aligned)changes.push(`既有頁碼改為${settings.page}：${aligned} 個頁尾段落。`);if(inserted||aligned)warnings.push('保留原節的頁碼起算與數字格式；若正文需重新從 1 起算或前言使用羅馬數字，請在 Word 檢查。既有頁首頁碼不會移除。');}
 if(settings.repairIndexes && semanticStart>0){changes.push(...repairIndexes(doc,elements(doc,'p'),semanticStart,profile,styles));if(styles)zip.file('word/styles.xml',xml(styles));}
+await embedLinkedCharts(zip,changes,warnings);
 // Keep field refresh under the author's control. Requesting a full update on
 // open also prompts Word about external sources in otherwise ordinary theses.
 if(zip.file('word/settings.xml')){
