@@ -207,6 +207,10 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
           trimPageEnds(dense,protectedBreaks);
           await measureChanges();
         }
+        if(pinned&&await packTablePages(doc,proof,layout,protectedBreaks,pageBreak,dense,true)){
+          trimPageEnds(dense,protectedBreaks);
+          await measureChanges();
+        }
       }
     }
     const cuts=measuredCuts(doc,layout.tables);

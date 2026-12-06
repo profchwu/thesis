@@ -6,13 +6,13 @@ const enabled=el=>el&&!['0','false','off'].includes(value(el));
 
 // Minimize the number of pages first, then balance slack across those pages.
 // Distances are measured in page-body heights on the browser's rendered copy.
-function chooseStarts(options){
+function chooseStarts(options,capacity){
   const count=[0],cost=[0],previous=[-1];
   for(let j=1;j<options.length;j++){
     count[j]=cost[j]=Infinity;
     for(let i=j-1;i>=0;i--){
       const length=options[j].at-options[i].at;
-      if(length>1&&!(options[i].edge!==undefined&&options[j].edge===options[i].edge+1))continue;
+      if(length>capacity&&!(options[i].edge!==undefined&&options[j].edge===options[i].edge+1))continue;
       const pages=count[i]+1,penalty=cost[i]+(1-length)**2;
       if(pages<count[j]||(pages===count[j]&&penalty<cost[j])){
         count[j]=pages;cost[j]=penalty;previous[j]=i;
@@ -25,7 +25,7 @@ function chooseStarts(options){
   return result;
 }
 
-export async function packTablePages(doc,proof,layout,protectedBreaks,setBreak,dense){
+export async function packTablePages(doc,proof,layout,protectedBreaks,setBreak,dense,shortPagesOnly=false){
   if(!layout.tops)return false;
   const blocks=Array.from(all(doc,'body')[0].children),positions=new Map();
   for(const [i,p] of all(doc,'p').entries()){
@@ -52,7 +52,7 @@ export async function packTablePages(doc,proof,layout,protectedBreaks,setBreak,d
       }
       const last=end-1;
       if(last-i<3){i=Math.max(i+1,last);continue;}
-      const options=[];let length=0;
+      const options=[],short=[];let length=0;
       for(let k=i;k<last;k++){
         const edge=edges[k],page=await pdf.getPage(edge.page+1);
         const h=page.view[3]-page.view[1],w=page.view[2]-page.view[0];
@@ -76,6 +76,7 @@ export async function packTablePages(doc,proof,layout,protectedBreaks,setBreak,d
           }
         }
         canvas.width=canvas.height=0;page.cleanup();
+        if(used<.3)short.push(k);
         options.push({p:edge.p,at:length,edge:k});
         for(const p of blocks.slice(edge.i+1,edges[k+1].i)){
           const loc=positions.get(p),prev=p.previousElementSibling;
@@ -88,11 +89,18 @@ export async function packTablePages(doc,proof,layout,protectedBreaks,setBreak,d
       }
       if(options.length){
         options.push({p:edges[last].p,at:length,edge:last});
-        const plan=chooseStarts(options);
-        if(plan&&plan.length<last-i-1){
-          for(let k=i+1;k<last;k++)prop(edges[k].p,'pageBreakBefore').remove();
+        const windows=shortPagesOnly?short.map(k=>[Math.max(i,k-2),Math.min(last,k+3)]):[[i,last]];
+        let through=i;
+        for(const [first,stop] of windows){
+          if(first<through)continue;
+          const begin=options.findIndex(o=>o.edge===first),until=options.findIndex(o=>o.edge===stop);
+          const plan=chooseStarts(options.slice(begin,until+1),shortPagesOnly ? .94 : 1);
+          if(!plan||plan.length>stop-first-1||(!shortPagesOnly&&plan.length===stop-first-1))continue;
+          const old=edges.slice(first+1,stop).map(b=>b.p);
+          if(plan.length===old.length&&old.every(p=>plan.includes(p)))continue;
+          for(const p of old)prop(p,'pageBreakBefore').remove();
           for(const p of plan)setBreak(p);
-          changed=true;
+          changed=true;through=stop;
         }
       }
       i=last;
