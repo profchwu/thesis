@@ -51,3 +51,6 @@
 .dash-head h2 {margin:0;font-size:22px}.dash-metric {margin:18px 0;padding:16px;border-radius:8px;background:#edf6f0;font-size:14px}.dash-metric strong {display:block;font-size:38px;color:#195634;line-height:1.25}
 #service-dashboard h3 {margin:12px 0;font-size:17px}
 #dash-schools {padding:0;list-style:none}#dash-schools li {padding:7px 2px;border-bottom:1px solid #e1e9e4}#service-dashboard p,.dash-foot a {font-size:13px;line-height:1.6}.dash-foot a {color:#285b49}
+
+.page-reference{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:6px 16px;font-size:13px;color:#244e38}
+.page-reference input{max-width:100%;width:auto}.page-reference small{color:#51675c}

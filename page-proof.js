@@ -34,18 +34,34 @@ export async function verifyPages(file,profile){
     if(profile[id]?.value!=='目錄與對應頁碼')continue;
     const begin=heads[i],end=Math.min(firstBody,...heads.filter(n=>n>begin));
     const directory=begin<0?'':clean(pages.slice(begin,end).map(p=>p.text).join(''));
-    const targets=profile[id].targets||[],bad=[],chapters=[],verifiedFigures=new Set();
+    const targets=profile[id].targets||[],bad=[],chapters=[],entries=[],verifiedFigures=new Set();
     for(const target of targets){
       const title=clean(target);
       const index=directory.indexOf(title);
       const m=index<0?null:directory.slice(index+title.length).match(/^(\d+|[IVXLCDM]+)/);
-      const pageNo=m?.[1], matches=pages.filter((p,n)=>p.number===pageNo&&(n<begin||n>=firstBody)&&clean(p.text).includes(title));
-      if(!title||!pageNo||matches.length!==1)bad.push(target);
+      let pageNo=m?.[1], matches=pages.filter((p,n)=>p.number===pageNo&&(n<begin||n>=firstBody)&&clean(p.text).includes(title));
+      if(title&&matches.length!==1){
+        // The uploaded PDF can also have an old TOC. Look for a unique
+        // printed heading in the actual thesis, excluding directory pages.
+        const abstract=id===31&&['摘要','ABSTRACT'].includes(title);
+        const candidates=pages.filter((p,n)=>{
+          if(!p.number||(abstract?n>=begin:n<firstBody))return false;
+          return p.lines.some((line,i)=>{
+            let start=clean(line.text);
+            if(id===31)start=start.replace(/^第[壹貳參肆伍一二三四五六七八九十0-9]+章/,'');
+            if(!start)return false;
+            if(start===title||clean(line.text)===title)return true;
+            return title.startsWith(start)&&clean(p.lines.slice(i,i+5).map(l=>l.text).join('')).startsWith(title);
+          });
+        });
+        if(candidates.length===1){matches=candidates;pageNo=candidates[0].number;}
+      }
+      if(!title||!pageNo||matches.length!==1)bad.push(target);else entries.push({title:target,page:pageNo});
       if(id===33&&matches.length===1)verifiedFigures.add(title);
       if(id===31&&(/^(?:第[一二三四五六七八九十壹貳參肆伍\d]+章|緒論$|CHAPTER\d+)/.test(title)))chapters.push({target,ok:matches.length===1&&clean(matches[0].lines[0]?.text||'').includes(title),pageNo});
     }
     const where=begin>=0?'目錄 PDF 第 '+(begin+1)+'–'+end+' 頁':'前置目錄區';
-    result[id]={pass:targets.length>0&&!bad.length,detail:(targets.length-bad.length)+'/'+targets.length+' 筆目錄頁碼與實頁標題相符',where:where+(bad.length?'；待核對：'+bad.join('、'):'')};
+    result[id]={entries,pass:targets.length>0&&!bad.length,detail:(targets.length-bad.length)+'/'+targets.length+' 筆目錄頁碼與實頁標題相符',where:where+(bad.length?'；待核對：'+bad.join('、'):'')};
     if(id===33&&profile[38]?.value==='圖在前，圖說在後'){
       const flow=profile[38].flow||[];
       const pending=flow.filter(f=>!f.inline||!verifiedFigures.has(clean(f.title)));
