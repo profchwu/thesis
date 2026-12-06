@@ -49,5 +49,5 @@
 #service-dashboard::backdrop {background:#172b2380}
 .dash-head,.dash-foot,#dash-schools li {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .dash-head h2 {margin:0;font-size:22px}.dash-metric {margin:18px 0;padding:16px;border-radius:8px;background:#edf6f0;font-size:14px}.dash-metric strong {display:block;font-size:38px;color:#195634;line-height:1.25}
-#service-dashboard h3 {margin:12px 0;font-size:17px}#dash-find {display:grid;grid-template-columns:1fr auto;gap:5px 8px}#dash-find label {grid-column:1/-1;font-size:13px}#dash-name {min-width:0;width:100%}
+#service-dashboard h3 {margin:12px 0;font-size:17px}
 #dash-schools {padding:0;list-style:none}#dash-schools li {padding:7px 2px;border-bottom:1px solid #e1e9e4}#service-dashboard p,.dash-foot a {font-size:13px;line-height:1.6}.dash-foot a {color:#285b49}
