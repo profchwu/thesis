@@ -97,6 +97,7 @@ export async function measureLayout(file){
     }
     if(start<0)return {tables:{},paragraphs:{},ends:{},short:new Set()};
     const layout=await collectDestinations(pdf,start,items);
+    layout.pageCount=start;
     layout.short=new Set();
     for(const [id,last] of Object.entries(layout.ends)){
       if(!Number.isInteger(layout.paragraphs[id])||layout.paragraphs[id]>=last||layout.short.has(last))continue;

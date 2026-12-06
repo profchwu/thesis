@@ -58,9 +58,11 @@ function chapterBlocks(doc,bodyStart,includeReferences=false){
 // Paired 12-point, 1.5-spaced CJK lines measure 23.4 pt in desktop Word
 // with DFKai-SB and 25.8 pt with the bundled Noto fallback in the renderer.
 // Scale only the measurement copy. The downloaded Word retains school spacing.
-async function calibrateTextMeasurement(doc,bodyStart,includeReferences){
+async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked){
   const {tableChapters}=await import('./table-flow.js');
   const blocks=tableChapters(doc,new Set());
+  const nodesById=tracked?.length?nodes(doc,'p'):[];
+  const measured=new Set((tracked||[]).map(id=>nodesById[id-1]));
   if(Number.isInteger(bodyStart)){
     for(const p of chapterBlocks(doc,bodyStart,includeReferences))if(p.localName==='p')blocks.add(p);
   }
@@ -69,6 +71,14 @@ async function calibrateTextMeasurement(doc,bodyStart,includeReferences){
       if(nodes(p,'drawing').length||!/[\u3400-\u9fff]/.test(text(p)))continue;
       const families=nodes(p,'rFonts').map(f=>get(f,'eastAsia')).filter(Boolean);
       if(!families.length||!families.every(f=>/^(?:標楷體|DFKai-SB)$/i.test(f)))continue;
+      // With 12-point tracked Kai text, the Noto proof fits about 1–2
+      // fewer characters per full line. Correct the fallback copy only.
+      if(measured.has(p)){
+        for(const run of nodes(p,'r')){
+          const pr=first(run,'rPr'),tracking=pr&&first(pr,'spacing');
+          if(get(tracking,'val')==='-5')put(tracking,'val','-15');
+        }
+      }
       const spacing=first(first(p,'pPr')||p,'spacing'),line=Number(get(spacing,'line'));
       if(get(spacing,'lineRule')==='auto'&&line>=240)put(spacing,'line',Math.round(line*23.4/25.8));
     }
@@ -80,7 +90,7 @@ async function measurementCopy(bytes,inlineTables,audit){
     if(!z.file(part))continue;
     const d=parse(await z.file(part).async('string'));
     if(inlineTables)for(const f of nodes(d,'tblpPr'))f.remove();
-    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences);
+    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences,audit?.tracked);
     for(const f of nodes(d,'rFonts')){
       for(const [k,family] of [['ascii','Tinos'],['hAnsi','Tinos'],['eastAsia','Noto Serif TC']]){
         if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
@@ -219,6 +229,7 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
   }
   const initialAudit=referenceFlow&&!checkContinuation?{bodyStart,includeReferences:true}:true;
   proof=await render(finalBytes,fonts,false,initialAudit);
+  let fittedCount=0;
   if(checkContinuation){
     const {measureLayout}=await import('./measurement-bookmarks.js');
     const {measuredCuts}=await import('./continuation.js');
@@ -277,14 +288,27 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
     }
     const measureMode=released||referenceFlow?{bodyStart,includeReferences:referenceFlow}:true;
     if(released||referenceFlow)await measureChanges(measureMode);
+    const {fitProseTails}=await import('./prose-tails.js');
+    const fit=await fitProseTails(doc,chapterBlocks(doc,bodyStart),layout,proof,dense);
+    const finalMode=()=>fittedCount?{bodyStart,includeReferences:referenceFlow,
+      tracked:nodes(doc,'p').flatMap((p,i)=>fit.paragraphs.has(p)?[i+1]:[])}:measureMode;
+    if(fit.paragraphs.size){
+      const old={proof,layout,finalBytes};
+      fittedCount=fit.paragraphs.size;
+      await measureChanges(finalMode());
+      if(!(layout.pageCount<old.layout.pageCount)){
+        fit.undo();fittedCount=0;
+        ({proof,layout,finalBytes}=old);
+      }
+    }
     const cuts=measuredCuts(doc,layout.tables);
     if(cuts){
       const {applyMeasuredCuts}=await import('./engine.js');
       applyMeasuredCuts(doc,cuts);
       zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
       progress('正在核對分表後的頁末提示、下一頁表頭與最終目錄…');
-      proof=await render(finalBytes,fonts,false,measureMode);
+      proof=await render(finalBytes,fonts,false,finalMode());
     }
   }
-  return {word:new Blob([finalBytes],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};
+  return {fittedCount,word:new Blob([finalBytes],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};
 }

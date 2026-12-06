@@ -82,6 +82,7 @@ if(selected.repairIndexes && [31,32,33].some(id=>selected.structureProfile?.[id]
   const before=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
   const paginated=await paginateWord(result.blob,before.start,status,selected.structureProfile?.[39]?.value==='續下頁／（續）',selected.structureProfile);
   result.blob=paginated.word;automaticProof=paginated.proof;
+  if(paginated.fittedCount)changes.push('收回短末頁：'+paginated.fittedCount+' 個正文段落的字距收緊 0.25 點；字級與行距沿用選取的設定。');
 }
 const inspected=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
 const rows=assess({...requirements.sourceRules,structureProfile:requirements.structureProfile},inspected.samples||{},rules,enabledStructure);
