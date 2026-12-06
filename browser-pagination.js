@@ -25,12 +25,28 @@ function pageBreak(p){
   }
   put(br,'val','1');
 }
+// Paired 12-point, 1.5-spaced CJK lines measure 23.4 pt in desktop Word
+// with DFKai-SB and 25.8 pt with the bundled Noto fallback in the renderer.
+// Scale only the measurement copy. The downloaded Word retains school spacing.
+async function calibrateDenseText(doc){
+  const {tableChapters}=await import('./table-flow.js');
+  for(const block of tableChapters(doc,new Set())){
+    for(const p of block.localName==='p'?[block]:nodes(block,'p')){
+      if(nodes(p,'drawing').length||!/[\u3400-\u9fff]/.test(text(p)))continue;
+      const families=nodes(p,'rFonts').map(f=>get(f,'eastAsia')).filter(Boolean);
+      if(!families.length||!families.every(f=>/^(?:標楷體|DFKai-SB)$/i.test(f)))continue;
+      const spacing=first(first(p,'pPr')||p,'spacing'),line=Number(get(spacing,'line'));
+      if(get(spacing,'lineRule')==='auto'&&line>=240)put(spacing,'line',Math.round(line*23.4/25.8));
+    }
+  }
+}
 async function measurementCopy(bytes,inlineTables,audit){
   const z=await JSZip.loadAsync(bytes);
   for(const part of ['word/document.xml','word/styles.xml']){
     if(!z.file(part))continue;
     const d=parse(await z.file(part).async('string'));
     if(inlineTables)for(const f of nodes(d,'tblpPr'))f.remove();
+    if(audit&&part==='word/document.xml')await calibrateDenseText(d);
     for(const f of nodes(d,'rFonts')){
       for(const [k,family] of [['ascii','Tinos'],['hAnsi','Tinos'],['eastAsia','Noto Serif TC']]){
         if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
