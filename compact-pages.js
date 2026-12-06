@@ -100,6 +100,29 @@ export async function compactPages(doc,pdfFile,protectedBreaks){
       }
       i=end;
     }
+    // A bibliography is a continuous text list. Keep its headings, original
+    // breaks and object positions, but let the page engine wrap the entries.
+    let bibliography=false;
+    for(const p of blocks){
+      if(p.localName!=='p'){bibliography=false;continue;}
+      const title=label(p);
+      const br=prop(p,'pageBreakBefore');
+      const caption=p.nextElementSibling;
+      // Keep an inline figure with its caption at a chapter end. If they fit
+      // below the last paragraph, Word has no reason to start a figure-only page.
+      if(br&&val(br)==='1'&&!protectedBreaks.has(p)&&prop(p,'keepNext')&&val(prop(p,'keepNext'))!=='0'&&
+          nodes(p,'drawing').length&&p.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length&&
+          caption?.localName==='p'&&/^圖\d/.test(label(caption))&&
+          nodes(caption,'br').some(b=>b.getAttributeNS(W,'type')==='page')&&
+          /^第[一二三四五六七八九十壹貳參肆伍\d]+章/.test(label(caption.nextElementSibling||caption))){
+        br.remove();saved++;
+      }
+      if(/^(參考文獻|參考書目|REFERENCES|BIBLIOGRAPHY)$/.test(title)){bibliography=true;continue;}
+      if(nodes(p,'sectPr').length||/^(附錄|APPENDIX|第[一二三四五六七八九十壹貳參肆伍\d]+章)/.test(title))bibliography=false;
+      if(bibliography&&title.length>25&&br?.parentNode&&val(br)==='1'&&!protectedBreaks.has(p)&&!nodes(p,'drawing').length){
+        br.remove();saved++;
+      }
+    }
     return saved;
   }finally{await pdf.destroy();}
 }
