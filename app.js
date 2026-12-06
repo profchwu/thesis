@@ -109,6 +109,18 @@ $('#audit-pdf').addEventListener('change',async e=>{
  }catch(err){if(data===reportData&&run===proofRun)msg.textContent=err.message;}
 });
 $('#report-docx').addEventListener('click',async()=>{const data=reportData;if(!data)return;try{const blob=reportDoc||await createLayoutReport(structuredClone(data));if(data===reportData)download(blob,outputNames(data.original).report);}catch(e){status('無法產生排版報告書：'+e.message,true);}});
+$('#layout-pdf').addEventListener('click',async e=>{
+  const data=reportData,button=e.currentTarget;
+  if(!data||button.disabled)return;
+  button.disabled=true;
+  try{
+    const {createLayoutPDF}=await import('./layout-pdf.js');
+    const word=reportDoc||await createLayoutReport(structuredClone(data));
+    const pdf=await createLayoutPDF(word,msg=>{if(reportData===data)status(msg);});
+    if(reportData===data){download(pdf,outputNames(data.original).report.replace(/\.docx$/i,'.pdf'));status('PDF 排版報告書已下載。');}
+  }catch(err){if(reportData===data)status('PDF 匯出失敗：'+err.message,true);}
+  finally{button.disabled=false;}
+});
 $('#report').addEventListener('click',()=>{if(report)download(new Blob(['\ufeff'+report],{type:'text/plain;charset=utf-8'}),thesis.name.replace(/\.docx$/i,'')+'_修改說明.txt');});
 drawLibrary();drawRules();
 if(document.modelContext?.registerTool){const lifecycle=new AbortController();try{Promise.resolve(document.modelContext.registerTool({name:'read_thesis_format_status',description:'讀取目前論文、規範與選取的排版設定；不讀取論文全文。',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:input=>{if(!input||Object.keys(input).length)throw Error('不接受參數');return{thesis:thesis?.name??null,requirements:requirements?.name??null,settings:Object.fromEntries(Object.entries(rules).filter(([,r])=>r.enabled).map(([k,r])=>[k,r.value])),downloadReady:!!output};}},{signal:lifecycle.signal})).catch(()=>{});}catch{}window.addEventListener('pagehide',()=>lifecycle.abort(),{once:true});}
