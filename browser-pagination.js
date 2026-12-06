@@ -25,12 +25,46 @@ function pageBreak(p){
   }
   put(br,'val','1');
 }
+function flowReferenceGroups(doc){
+  let inReferences=false,hasChinese=false;
+  for(const p of nodes(doc,'body')[0].children){
+    if(p.localName!=='p')continue;
+    const title=key(text(p));
+    if(/^(?:參考文獻|參考書目|REFERENCES|BIBLIOGRAPHY)$/.test(title))inReferences=true;
+    if(!inReferences)continue;
+    if(/^(?:附錄|APPENDIX)/.test(title))break;
+    if(/^(?:[一1][、.])?中文部[分份]$/.test(title))hasChinese=true;
+    if(!hasChinese||!/^(?:[二2][、.])?英文部[分份]$/.test(title))continue;
+    const previous=p.previousElementSibling;
+    if(previous?.localName!=='p'||nodes(previous,'sectPr').length)return false;
+    const onlyBreak=Array.from(previous.children).every(n=>n.localName==='pPr'||
+      n.localName==='r'&&Array.from(n.children).every(r=>r.localName==='rPr'||r.localName==='br'&&get(r,'type')==='page'));
+    const breaks=onlyBreak?nodes(previous,'br'):[];
+    const before=first(first(p,'pPr')||p,'pageBreakBefore');
+    for(const br of breaks)br.remove();
+    before?.remove();
+    return !!(breaks.length||before);
+  }
+  return false;
+}
+function chapterBlocks(doc,bodyStart,includeReferences=false){
+  const blocks=Array.from(nodes(doc,'body')[0].children);
+  const start=blocks.indexOf(nodes(doc,'p')[bodyStart]);
+  if(start<0)return [];
+  const body=blocks.slice(start);
+  const end=body.findIndex(p=>p.localName==='p'&&(/^(?:附錄|APPENDIX)/i.test(key(text(p)))||!includeReferences&&/^(?:參考文獻|參考書目|REFERENCES|BIBLIOGRAPHY)$/i.test(key(text(p)))));
+  return end<0?body:body.slice(0,end);
+}
 // Paired 12-point, 1.5-spaced CJK lines measure 23.4 pt in desktop Word
 // with DFKai-SB and 25.8 pt with the bundled Noto fallback in the renderer.
 // Scale only the measurement copy. The downloaded Word retains school spacing.
-async function calibrateDenseText(doc){
+async function calibrateTextMeasurement(doc,bodyStart,includeReferences){
   const {tableChapters}=await import('./table-flow.js');
-  for(const block of tableChapters(doc,new Set())){
+  const blocks=tableChapters(doc,new Set());
+  if(Number.isInteger(bodyStart)){
+    for(const p of chapterBlocks(doc,bodyStart,includeReferences))if(p.localName==='p')blocks.add(p);
+  }
+  for(const block of blocks){
     for(const p of block.localName==='p'?[block]:nodes(block,'p')){
       if(nodes(p,'drawing').length||!/[\u3400-\u9fff]/.test(text(p)))continue;
       const families=nodes(p,'rFonts').map(f=>get(f,'eastAsia')).filter(Boolean);
@@ -46,7 +80,7 @@ async function measurementCopy(bytes,inlineTables,audit){
     if(!z.file(part))continue;
     const d=parse(await z.file(part).async('string'));
     if(inlineTables)for(const f of nodes(d,'tblpPr'))f.remove();
-    if(audit&&part==='word/document.xml')await calibrateDenseText(d);
+    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences);
     for(const f of nodes(d,'rFonts')){
       for(const [k,family] of [['ascii','Tinos'],['hAnsi','Tinos'],['eastAsia','Noto Serif TC']]){
         if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
@@ -179,10 +213,12 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
   }
   const {tableChapters,tidyTableSpacers,pinOverflowPages,trimPageEnds,flowClosingDiscussion}=await import('./table-flow.js');
   const dense=checkContinuation?tableChapters(doc,protectedBreaks):new Set();
-  if(tidyTableSpacers(doc,dense,profile)){
+  const referenceFlow=!!profile[40]?.continuousGroups&&flowReferenceGroups(doc);
+  if(tidyTableSpacers(doc,dense,profile)||referenceFlow){
     zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
   }
-  proof=await render(finalBytes,fonts,false,true);
+  const initialAudit=referenceFlow&&!checkContinuation?{bodyStart,includeReferences:true}:true;
+  proof=await render(finalBytes,fonts,false,initialAudit);
   if(checkContinuation){
     const {measureLayout}=await import('./measurement-bookmarks.js');
     const {measuredCuts}=await import('./continuation.js');
@@ -204,10 +240,10 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
         next=next.nextElementSibling;
       }
     }
-    async function measureChanges(){
+    async function measureChanges(mode=true){
       zip.file('word/document.xml',serialize(doc));
       finalBytes=await zipBytes(zip);
-      proof=await render(finalBytes,fonts,false,true);
+      proof=await render(finalBytes,fonts,false,mode);
       layout=await measureLayout(proof);
     }
     if(moved)await measureChanges();
@@ -229,13 +265,25 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
         }
       }
     }
+    // Let prose flow between chapter, figure, section and author-defined breaks.
+    let released=false;
+    for(const p of chapterBlocks(doc,bodyStart)){
+      if(p.localName!=='p'||dense.has(p)||protectedBreaks.has(p)||!text(p).trim())continue;
+      const pr=first(p,'pPr'),br=pr&&first(pr,'pageBreakBefore');
+      if(get(br,'val')!=='1'||nodes(p,'drawing').length||nodes(p,'sectPr').length||nodes(p,'br').length)continue;
+      const title=key(text(p));
+      if(/^(?:第.{1,4}[章節]|[圖表]\d|參考文獻|附錄|APPENDIX|CHAPTER|REFERENCES)/i.test(title))continue;
+      br.remove();released=true;
+    }
+    const measureMode=released||referenceFlow?{bodyStart,includeReferences:referenceFlow}:true;
+    if(released||referenceFlow)await measureChanges(measureMode);
     const cuts=measuredCuts(doc,layout.tables);
     if(cuts){
       const {applyMeasuredCuts}=await import('./engine.js');
       applyMeasuredCuts(doc,cuts);
       zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
       progress('正在核對分表後的頁末提示、下一頁表頭與最終目錄…');
-      proof=await render(finalBytes,fonts,false,true);
+      proof=await render(finalBytes,fonts,false,measureMode);
     }
   }
   return {word:new Blob([finalBytes],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};

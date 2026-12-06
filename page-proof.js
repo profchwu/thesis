@@ -47,11 +47,19 @@ export async function verifyPages(file,profile,{measurement=false}={}){
     const begin=heads[i],end=Math.min(firstBody,...heads.filter(n=>n>begin));
     const directory=begin<0?'':clean(pages.slice(begin,end).map(p=>p.text).join(''));
     const targets=profile[id].targets||[],bad=[],chapters=[],entries=[],verifiedFigures=new Set();
-    for(const target of targets){
+    for(const [targetIndex,target] of targets.entries()){
       const title=clean(target);
       const index=directory.indexOf(title);
       const m=index<0?null:directory.slice(index+title.length).match(/^(\d+|[IVXLCDM]+)/);
       let pageNo=m?.[1], matches=pages.filter((p,n)=>p.number===pageNo&&(n<begin||n>=firstBody)&&clean(p.text).includes(title));
+      // A continued table repeats its title. Prefer the measured bookmark
+      // on the original heading to a cached directory number on the continuation.
+      const paragraph=profile[id].targetParagraphs?.[targetIndex];
+      const leaf=destinations?.paragraphs[paragraph];
+      const anchored=(leaf<begin||leaf>=firstBody)?pages[leaf]:null;
+      if(title&&anchored?.number&&clean(anchored.text).includes(title)){
+        pageNo=anchored.number;matches=[anchored];
+      }
       if(title&&matches.length!==1){
         // The uploaded PDF can also have an old TOC. Look for a unique
         // printed heading in the actual thesis, excluding directory pages.

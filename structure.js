@@ -97,7 +97,9 @@ export async function structure(doc,styles,start,zip){
   for(const [i,set] of [[31,[zh,en,...ch,...sub,ref,...findAll(body,/^附錄[一二三四五六七八九十0-9]/)]],[32,tabs],[33,figs]]){
     const group={31:'M',32:'T',33:'F'}[i];
     const tagged=direct.filter(p=>(styleId(p)||'').startsWith('ThesisIndex'+group));
-    out[i].targets=(tagged.length?tagged:set.filter(Boolean)).map(word);
+    const targets=tagged.length?tagged:set.filter(Boolean);
+    out[i].targets=targets.map(word);
+    out[i].targetParagraphs=targets.map(p=>number.get(p));
   }
   function breaks(p){const i=direct.indexOf(p);return all(p,'lastRenderedPageBreak').length||one(pr(p),'pageBreakBefore')||direct.slice(Math.max(0,i-3),i).some(q=>!text(q)&&(all(q,'sectPr').length||all(q,'br').some(b=>attr(b,'type')==='page')));}
   add(34,ch.length>1&&ch.filter(breaks).length>=2?'章首另頁':'',ch,'正文各章標題');
@@ -179,6 +181,16 @@ export async function structure(doc,styles,start,zip){
   });
   const groups=[find(body,/^(?:[一1][、.])?中文部[份分]/),find(body,/^(?:[二2][、.])?英文部[份分]/)];
   add(40,groups.every(Boolean)?'中文、英文':'',groups,'參考文獻區');
+  if(ref&&groups.every(Boolean)&&number.get(ref)<number.get(groups[0])&&number.get(groups[0])<number.get(groups[1])){
+    const english=groups[1],prev=english.previousElementSibling;
+    let style=styleMap.get(styleId(english));
+    const seen=new Set();
+    while(style&&!seen.has(style)&&!one(one(style,'pPr'),'pageBreakBefore')){
+      seen.add(style);style=styleMap.get(attr(one(style,'basedOn'),'val'));
+    }
+    if(prev?.localName==='p'&&text(prev)&&!one(pr(prev),'sectPr')&&!all(prev,'br').length&&
+        !explicitBreak(english)&&!one(one(style,'pPr'),'pageBreakBefore'))out[40].continuousGroups=true;
+  }
   return {out,ps,number,coverRows,body,ch,sub,sec,zh,styleMap,styleName,loc,figs,tabs,dirs};
 }
 export async function applyStructure(doc,styles,start,zip,profile,api) {
