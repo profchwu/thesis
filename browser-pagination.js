@@ -136,7 +136,7 @@ async function render(bytes,fonts,inlineTables,audit=false,timeout=180000){
     work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),limit);})
   ]);
   try{
-    audit?.progress?.('正在載入分頁引擎，首次使用會下載並快取資源…');
+    audit?.progress?.('正在啟動分頁引擎…');
     await timed(converter.initialize(),180000,'載入分頁引擎逾時，請確認網路連線。');
     clearTimeout(timer);
     const data=await measurementCopy(bytes,inlineTables,audit);
@@ -225,14 +225,68 @@ function stabilizeObjects(doc,bodyStart){
     }
   }
 }
+// Fetch the four public assets concurrently. The service worker reads the
+// compressed engine files from this cache when the converter starts.
+async function loadPaginationAssets(progress){
+  const files=['NotoSerifTC.ttf','Tinos-Regular.ttf','soffice.wasm.gz','soffice.data.gz'];
+  let cache;
+  try{cache=await caches.open('thesis-pagination-assets-v1');}catch{/* Storage disabled */}
+  const stored=await Promise.all(files.map(name=>cache?.match(url(name)).catch(()=>null)));
+  const received=files.map(()=>0);
+  const hits=stored.filter(Boolean).length;
+  let lastUpdate=0;
+  function update(){
+    const now=performance.now();
+    if(now-lastUpdate<180)return;
+    lastUpdate=now;
+    const mb=received.reduce((sum,n)=>sum+n,0)/1000000;
+    progress('引擎與字型已讀取 '+mb.toFixed(1)+' MB，快取命中 '+hits+' / 4 個檔案');
+  }
+  async function prepare(name,index){
+    const font=name.endsWith('.ttf');
+    if(stored[index])return font?{filename:name,data:await stored[index].arrayBuffer()}:null;
+    if(!cache&&!font)return null;
+    const address=url(name);
+    for(let attempt=0;attempt<2;attempt++){
+      const controller=new AbortController();
+      let timeout;
+      function watchdog(){
+        clearTimeout(timeout);
+        timeout=setTimeout(()=>controller.abort(),30000);
+      }
+      try{
+        watchdog();
+        received[index]=0;
+        const response=await fetch(address,{signal:controller.signal});
+        if(!response.ok||!response.body)throw Error('HTTP '+response.status);
+        const reader=response.body.getReader(),chunks=[];
+        while(true){
+          const {done,value}=await reader.read();
+          if(done)break;
+          watchdog();
+          chunks.push(value);received[index]+=value.byteLength;update();
+        }
+        const data=new Blob(chunks,{type:response.headers.get('Content-Type')||'application/octet-stream'});
+        const header=new Uint8Array(await data.slice(0,4).arrayBuffer());
+        const valid=font?(header[0]===0&&header[1]===1):(header[0]===31&&header[1]===139);
+        if(!valid)throw Error('檔案格式錯誤');
+        if(cache){
+          try{await cache.put(address,new Response(data));}catch{/* The worker can still fetch the asset. */}
+        }
+        return font?{filename:name,data:await data.arrayBuffer()}:null;
+      }catch(error){
+        if(attempt)throw Error('無法載入 '+name+'，請確認網路連線後重試。');
+        progress('正在重新下載 '+name+'…');
+      }finally{clearTimeout(timeout);}
+    }
+  }
+  progress(hits===4?'已從本機快取找到引擎與字型，正在準備分頁…':'正在載入分頁資源，首次約 95 MB…');
+  const assets=await Promise.all(files.map(prepare));
+  return assets.filter(Boolean);
+}
 export async function paginateWord(blob,bodyStart,progress,checkContinuation=false,profile={}){
   if(!globalThis.crossOriginIsolated)throw Error('瀏覽器尚未啟用分頁引擎。請重新載入本頁後重試。');
-  progress('正在載入分頁字型及引擎，首次使用約需下載 95 MB，之後優先使用快取。');
-  const loadFont=async filename=>{
-    const res=await fetch(url(filename));if(!res.ok)throw Error('分頁字型載入失敗。');
-    return {filename,data:await res.arrayBuffer()};
-  };
-  const fonts=await Promise.all(['NotoSerifTC.ttf','Tinos-Regular.ttf'].map(loadFont));
+  const fonts=await loadPaginationAssets(progress);
   const bytes=new Uint8Array(await blob.arrayBuffer()),zip=await JSZip.loadAsync(bytes);
   const doc=parse(await zip.file('word/document.xml').async('string'));
   progress('正在瀏覽器量測正文與圖表…');

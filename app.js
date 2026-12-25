@@ -96,7 +96,7 @@ async function run(mode='preview'){if(mode==='apply'&&!plan)throw Error('請先�
 let automaticProof=null;
 currentProgress?.step(2,'分析文件','正在整理章節、目錄和續表');
 if(selected.repairIndexes && [31,32,33].some(id=>selected.structureProfile?.[id]?.value==='目錄與對應頁碼')){
-  const {paginateWord}=await import('./browser-pagination.js');
+  const {paginateWord}=await import('./browser-pagination.js?v=assets2');
   const before=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
   const onProgress=message=>{
     currentProgress?.step(3,'計算分頁',message);

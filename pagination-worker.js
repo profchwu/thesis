@@ -19,10 +19,6 @@ self.addEventListener('fetch',event=>{
   const req=event.request,u=new URL(req.url);
   if(req.method!=='GET'||u.origin!==self.location.origin)return;
   const runtime=new URL('vendor/pagination/',self.registration.scope);
-  if([runtime.pathname+'NotoSerifTC.ttf',runtime.pathname+'Tinos-Regular.ttf'].includes(u.pathname)){
-    event.respondWith(asset(u.href));
-    return;
-  }
   if([runtime.pathname+'soffice.wasm',runtime.pathname+'soffice.data'].includes(u.pathname)){
     event.respondWith((async()=>{
       const compressed=await asset(u.href+'.gz');
