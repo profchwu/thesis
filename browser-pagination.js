@@ -132,14 +132,18 @@ async function render(bytes,fonts,inlineTables,audit=false,timeout=180000){
   const converter=new WorkerBrowserConverter({...createWasmPaths(url('')),browserWorkerJs:url('browser.worker.global.js'),
     fonts:fonts.map(f=>({filename:f.filename,data:f.data.slice(0)}))});
   let timer;
+  const timed=(work,limit,message)=>Promise.race([
+    work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),limit);})
+  ]);
   try{
-    const run=async()=>{
-      await converter.initialize();
-      const data=await measurementCopy(bytes,inlineTables,audit);
-      const result=await converter.convert(data,{outputFormat:'pdf'},'thesis.docx');
-      return new Blob([result.data],{type:'application/pdf'});
-    };
-    return await Promise.race([run(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('分頁引擎逾時，無法確認這份稿件的頁碼。')),timeout);})]);
+    audit?.progress?.('正在載入分頁引擎，首次使用會下載並快取資源…');
+    await timed(converter.initialize(),180000,'載入分頁引擎逾時，請確認網路連線。');
+    clearTimeout(timer);
+    const data=await measurementCopy(bytes,inlineTables,audit);
+    audit?.progress?.('正在計算 Word 實頁與圖表位置…');
+    const result=await timed(converter.convert(data,{outputFormat:'pdf'},'thesis.docx'),
+      timeout,'分頁引擎逾時，無法確認這份稿件的頁碼。');
+    return new Blob([result.data],{type:'application/pdf'});
   }finally{
     clearTimeout(timer);
     // Discard the dedicated WASM heap, including when a conversion times out.
@@ -223,6 +227,7 @@ function stabilizeObjects(doc,bodyStart){
 }
 export async function paginateWord(blob,bodyStart,progress,checkContinuation=false,profile={}){
   if(!globalThis.crossOriginIsolated)throw Error('瀏覽器尚未啟用分頁引擎。請重新載入本頁後重試。');
+  progress('正在載入分頁字型及引擎，首次使用約需下載 95 MB，之後優先使用快取。');
   const loadFont=async filename=>{
     const res=await fetch(url(filename));if(!res.ok)throw Error('分頁字型載入失敗。');
     return {filename,data:await res.arrayBuffer()};
@@ -230,7 +235,7 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
   const fonts=await Promise.all(['NotoSerifTC.ttf','Tinos-Regular.ttf'].map(loadFont));
   const bytes=new Uint8Array(await blob.arrayBuffer()),zip=await JSZip.loadAsync(bytes);
   const doc=parse(await zip.file('word/document.xml').async('string'));
-  progress('正在瀏覽器量測正文與圖表。首次使用需載入約 95 MB 的分頁引擎和字型…');
+  progress('正在瀏覽器量測正文與圖表…');
   // Authors may already have split their tables and placed explicit page
   // breaks. A second layer of inferred breaks pushes those fragments apart.
   const body=chapterBlocks(doc,bodyStart);
@@ -318,13 +323,14 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
     const prepared=await zipBytes(zip);
     const illustratedProse=nodes(doc,'p').flatMap((p,i)=>
       i>=bodyStart&&p.parentElement.localName==='body'&&key(text(p)).length>=25?[i+1]:[]);
-    const options={bodyStart,includeReferences:true,illustratedProse,manualFlow:true};
+    const options={bodyStart,includeReferences:true,illustratedProse,manualFlow:true,progress};
     let proof;
     try{
-      proof=await render(prepared,fonts,false,options,60000);
+      proof=await render(prepared,fonts,false,options,25000);
     }catch(error){
       if(!error.message.includes('分頁引擎逾時'))throw error;
       progress('分頁引擎未回應，正在重新啟動並重試一次…');
+      options.progress=message=>progress('自動重試中 · '+message);
       proof=await render(prepared,fonts,false,options,120000);
     }
     return {changes,fittedCount:0,word:new Blob([prepared],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};
