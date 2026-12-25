@@ -3,6 +3,7 @@
   "text": "國立金門大學論文格式參考範例。格式值和各段依據擷取自 Word 範例。",
   "sourceHash": "47e30f638ab4a3e133aba0c5cf607e58076517a116e33da6208d23ea4db0eff5",
   "samples": {
+    "documentFonts": true,
     "paper": {
       "value": "A4",
       "enabled": true,

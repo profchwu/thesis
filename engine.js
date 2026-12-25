@@ -44,6 +44,7 @@ const originalText=elements(doc,'t').map(n=>n.textContent).join('\u0000');
 const styleMap=new Map(styles?elements(styles,'style').map(s=>[attr(s,'styleId'),s]):[]);function specialStyle(id,seen=new Set()){if(!id||seen.has(id))return false;seen.add(id);const s=styleMap.get(id);if(/heading|title|caption|toc|標題|标题|圖說|图说/i.test(id+' '+attr(s&&child(s,'name'),'val')))return true;if(s&&elements(s,'outlineLvl').some(n=>Number(attr(n,'val'))<9))return true;return s?specialStyle(attr(child(s,'basedOn'),'val'),seen):false;}
 const hasAncestor=(p,name)=>{let node=p.parentElement;while(node){if(node.namespaceURI===W&&node.localName===name)return true;node=node.parentElement;}return false;};let skipped=0,eligible=0;
 function applyFonts(pr,fonts){
+  if(settings.documentFonts)return; // Apply once, after index and table repair.
   if(fonts.cjk||fonts.latin){const f=ensure(pr,'rFonts');let changed=false;for(const [name,value]of [['eastAsia',fonts.cjk],['ascii',fonts.latin],['hAnsi',fonts.latin]])if(value){changed=set(f,name,value)||changed;const theme=name==='eastAsia'?'eastAsiaTheme':name+'Theme';if(f.hasAttributeNS(W,theme)){f.removeAttributeNS(W,theme);changed=true;}}if(changed)counts.font++;}
 }
 const tableFonts={},sharedFonts={};
@@ -114,10 +115,89 @@ if(settings.repairIndexes && semanticStart>0){
   const count=linkIndexPages(doc,profile);
   if(count)changes.push('已將 '+count+' 筆目錄頁碼連至正文書籤。');
 }
+if(settings.documentFonts&&(settings.cjk||settings.latin)){
+  const changed=await visitFontParts(zip,doc,settings,true);
+  changes.push('全文字型（含前置頁、圖表、文字方塊、頁碼與清單編號）：'+[settings.cjk,settings.latin].filter(Boolean).join('、')+'。修正 '+changed+' 處。');
+}
 zip.file('word/document.xml',xml(doc));
 warnings.push(`文字格式處理範圍：第 ${start+1} 個段落起的 ${eligible} 個一般段落；另有 ${skipped} 個特殊段落不套用一般正文行距和字級。`);if(start>0)warnings.push('頁面設定以「節」為單位；正文起點與前置頁若屬同一節，該節全部頁面會一併套用。');if(elements(doc,'ins').length||elements(doc,'del').length)warnings.push('文件含追蹤修訂，已保留；建議在 Word 確認修訂狀態。');warnings.push('字型須在開啟檔案的電腦上安裝，否則 Word 可能代換字型。橫向跨頁、圖表寬度及特殊章節請另行確認。');if(preview)return{changes,warnings,locations};const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE',compressionOptions:{level:6}});return{blob,changes,warnings,locations};}
 export function applyMeasuredCuts(doc,request){
   const changes=[];
   prepareTables(doc,request,{ensure,set,changes,warnings:[],locations:[],onlyPlanned:true});
   return changes;
+}
+
+// A list label is rendered from numbering.xml, not from the paragraph text.
+// Also include the cached contents and switches of PAGE and TOC fields.
+const fontSlots=[['eastAsia','cjk'],['ascii','latin'],['hAnsi','latin']];
+async function visitFontParts(zip,doc,fonts,write){
+  let changes=0;
+  const stats={cjk:{total:0,bad:0},latin:{total:0,bad:0}};
+  const parts=['word/document.xml',...Object.keys(zip.files).filter(n=>/^word\/(?:header[^/]*|footer[^/]*|thesisFooter\d+|footnotes|endnotes|numbering)\.xml$/i.test(n))];
+  for(const part of parts){
+    const root=part==='word/document.xml'?doc:parse(await zip.file(part).async('string'));
+    const prior=changes;
+    const paragraphs=elements(root,'p');
+    function visit(node,where){
+      const pr=child(node,'rPr');
+      const current=pr&&child(pr,'rFonts');
+      if(/^(symbol|wingdings.*|webdings|dingbats)$/i.test(attr(current,'ascii')))return;
+      let changed=false;
+      for(const [slot,key] of fontSlots){
+        if(!fonts[key])continue;
+        const theme=slot+'Theme';
+        const ok=attr(current,slot)===fonts[key]&&!current?.hasAttributeNS(W,theme);
+        if(!write){
+          const check=stats[key];check.total++;
+          if(!ok){check.bad++;check.first??=where();}
+        }else if(!ok){
+          let props=pr||child(node,'rPr');
+          if(!props&&node.localName==='lvl'){
+            props=root.createElementNS(W,'w:rPr');node.append(props);
+          }
+          const f=ensure(props||ensure(node,'rPr'),'rFonts');
+          set(f,slot,fonts[key]);f.removeAttributeNS(W,theme);changed=true;
+        }
+      }
+      if(changed)changes++;
+    }
+    const place=p=>part==='word/document.xml'?'第 '+(paragraphs.indexOf(p)+1)+' 段':part;
+    for(const r of elements(root,'r')){
+      if(!Array.from(r.children).some(n=>n.namespaceURI===W&&['t','instrText','fldChar','tab','noBreakHyphen'].includes(n.localName)))continue;
+      if(r.closest('oMath,del'))continue;
+      visit(r,()=>place(r.closest('p')));
+    }
+    // Format paragraph marks for text, tabs and automatic numbering. Empty
+    // spacer lines around anchored figures carry layout, not printed text.
+    for(const p of paragraphs){
+      const pp=child(p,'pPr');
+      if(!pp||!child(pp,'rPr'))continue;
+      if(child(pp,'numPr')||child(pp,'tabs')||p.parentElement.localName==='tc'||
+        Array.from(p.children).some(r=>r.localName==='r'&&(child(r,'t')||child(r,'tab')||child(r,'fldChar')))){
+        visit(pp,()=>place(p));
+      }
+    }
+    if(part==='word/numbering.xml')for(const level of elements(root,'lvl')){
+      const type=attr(child(level,'numFmt'),'val');
+      if(type&&!['bullet','none'].includes(type))visit(level,()=>'自動編號層級 '+(Number(attr(level,'ilvl'))+1));
+    }
+    if(write&&part!=='word/document.xml'&&changes!==prior)zip.file(part,xml(root));
+  }
+  return write?changes:stats;
+}
+
+export async function auditDocumentFonts(blob,settings,rows){
+  if(!settings.documentFonts||!(settings.cjk||settings.latin))return;
+  const zip=await openDocx(await blob.arrayBuffer());
+  const doc=parse(await zip.file('word/document.xml').async('string'));
+  const expected={cjk:rows[9].expected,latin:rows[10].expected};
+  const stats=await visitFontParts(zip,doc,expected,false);
+  for(const [key,id] of [['cjk',10],['latin',11]]){
+    const row=rows[id-1],check=stats[key];
+    if(!row.selected||!row.expected)continue;
+    row.name=row.name.replace(/^正文(?:及圖表)?/,'全文');
+    row.where=check.first||'封面、前置頁、正文、圖表、欄位與自動編號';
+    row.actual=check.bad?check.bad+' 處設定不符':check.total?row.expected:'無法讀取';
+    row.status=check.bad?'不符':check.total?'符合':'待人工確認';
+  }
 }
