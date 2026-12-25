@@ -1,4 +1,4 @@
-import {getAIContext} from './app.js?v=20260922-citations10';
+import {getAIContext} from './app.js?v=assets3';
 import {referenceStart,referenceRows} from './ai-core.js?v=20260922-citations10';
 import {reportHTML,exportPDF} from './ai-report.js?v=20260922-citations10';
 const $=id=>document.getElementById(id);let rows=[],page=0,external=null,sourceDoc=null,loadVersion=0;
