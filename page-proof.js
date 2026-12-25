@@ -32,9 +32,12 @@ export async function verifyPages(file,profile,{measurement=false}={}){
     if(measurement&&ledger>=0)destinations=await collectDestinations(pdf,ledger,auditItems);
   }
   finally{await pdf.destroy();}
+  // Automatic proofs come directly from this run. The measurement ledger
+  // links Word paragraphs to PDF pages even when glyph extraction differs.
+  const internalProof=measurement&&destinations&&Object.keys(destinations.paragraphs).length>0;
   const manuscript=profile[31]?.identity||[];
   const full=pages.map(p=>p.text).join('');
-  if(manuscript.length<3||!manuscript.every(t=>full.includes(norm(t))))throw Error('PDF 的正文抽樣與排版檔無法對應，請選取這次輸出的論文 PDF。');
+  if(!internalProof&&(manuscript.length<3||!manuscript.every(t=>full.includes(norm(t)))))throw Error('PDF 的正文抽樣與排版檔無法對應，請選取這次輸出的論文 PDF。');
   const firstBody=pages.findIndex(p=>p.number==='1'&&p.lines.some(l=>/^(第[壹一1]章|緒論|CHAPTER1)/.test(l.text)));
   if(firstBody<0)throw Error('無法定位正文第一頁，請人工確認分節及頁碼。');
   const heads=['目錄','表目錄','圖目錄'].map(t=>pages.findIndex((p,i)=>i<firstBody&&p.lines.some(l=>l.text===t)));
@@ -57,6 +60,11 @@ export async function verifyPages(file,profile,{measurement=false}={}){
       const paragraph=profile[id].targetParagraphs?.[targetIndex];
       const leaf=destinations?.paragraphs[paragraph];
       const anchored=(leaf<begin||leaf>=firstBody)?pages[leaf]:null;
+      // Word may suppress the first folio of the abstract section.
+      if(id===31&&title==='摘要'&&anchored&&!anchored.number&&leaf<begin&&
+          anchored.lines.some(line=>line.text===title)&&pages[leaf+1]?.number==='II'){
+        pageNo='I';matches=[anchored];
+      }
       if(title&&anchored?.number&&clean(anchored.text).includes(title)){
         pageNo=anchored.number;matches=[anchored];
       }
@@ -76,7 +84,7 @@ export async function verifyPages(file,profile,{measurement=false}={}){
         });
         if(candidates.length===1){matches=candidates;pageNo=candidates[0].number;}
       }
-      if(!title||!pageNo||matches.length!==1)bad.push(target);else entries.push({title:target,page:pageNo});
+      if(!title||!pageNo||matches.length!==1)bad.push(target);else entries.push({title:target,page:pageNo,bookmark:profile[id].bookmarks?.[targetIndex]});
       if(id===33&&matches.length===1)verifiedFigures.add(title);
       if(id===31&&(/^(?:第[一二三四五六七八九十壹貳參肆伍\d]+章|緒論$|CHAPTER\d+)/.test(title)))chapters.push({target,ok:matches.length===1&&clean(matches[0].lines[0]?.text||'').includes(title),pageNo});
     }

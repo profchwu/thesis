@@ -2,7 +2,7 @@ import {embedLinkedCharts} from './chart-data.js';
 import {prepareTables} from './continuation.js';
 import {structure,applyStructure} from './structure.js';
 import {repairIndexes} from './index-repair.js';
-import {linkIndexPages} from './verified-indexes.js';
+import {linkIndexPages,repairNativeRows} from './verified-indexes.js';
 import {bodyIndex, sampleRules} from './template-layout.js';
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',REL='http://schemas.openxmlformats.org/package/2006/relationships',CT='http://schemas.openxmlformats.org/package/2006/content-types';
 const elements=(node,name)=>Array.from(node.getElementsByTagNameNS(W,name));
@@ -82,6 +82,7 @@ if(zip.file('word/settings.xml')){
 }
 if(elements(doc,'t').map(n=>n.textContent).join('\u0000')!==originalText||Array.from(doc.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath')).map(xml).join('')!==originalFormula)throw Error('內容完整性檢查未通過，已停止輸出。');if(profile?.[39]?.value)prepareTables(doc,settings.tableCuts,{ensure,set,changes,warnings,locations});
 if(settings.repairIndexes && semanticStart>0){
+  changes.push(...repairNativeRows(doc,profile));
   const count=linkIndexPages(doc,profile);
   if(count)changes.push('已將 '+count+' 筆目錄頁碼連至正文書籤。');
 }

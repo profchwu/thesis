@@ -85,7 +85,8 @@ export function auditTables(profile,pages,firstBody,entries,destinations){
     let ok=true;
     const checkBoundary=(k,title)=>{
       const tail=body[k]?.lines.slice(-6).some(l=>norm(l.text).includes('續下頁'));
-      const head=body[k+1]?.lines.slice(0,6).some(l=>norm(l.text).includes('(續)')&&(!title||norm(l.text).includes(norm(title))));
+      const opening=norm(body[k+1]?.lines.slice(0,6).map(l=>l.text).join(''));
+      const head=opening.includes('(續)')&&(!title||opening.includes(norm(title)));
       if(!tail||!head){
         ok=false;missing.push(loc(t,k,k+1)+'缺'+[!tail?'「續下頁」':'',!head?'續表標題':''].filter(Boolean).join('及'));
       }else checked.push(loc(t,k,k+1));

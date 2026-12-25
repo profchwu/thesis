@@ -94,9 +94,35 @@ export async function structure(doc,styles,start,zip){
   // Keep the independent manuscript targets for checking the actual PDF page numbers.
   const anchors=[...body.filter(p=>word(p).length>50)].filter((p,i,a)=>i===0||i===Math.floor(a.length/2)||i===a.length-1).map(p=>compact(word(p)).slice(0,32));
   out[31].identity=anchors;
+  const bookmarks=new Map(all(doc,'bookmarkStart').map(b=>[attr(b,'name'),b.parentElement]));
+  function nativeIndex(i){
+    const from=dirs[i-31],to=dirs[i-30]||body[0];
+    if(!from||!to)return [];
+    const rows=front.filter(p=>number.get(p)>number.get(from)&&number.get(p)<number.get(to));
+    const targets=[];
+    for(const p of rows){
+      const code=all(p,'instrText').map(n=>n.textContent).join('');
+      const ref=code.match(/\bPAGEREF\s+(\S+)/i);
+      if(!ref)continue;
+      const target=bookmarks.get(ref[1]);
+      if(target?.localName!=='p'||!word(target))return [];
+      // A caption inside a text box or table is measured at its body anchor.
+      let outer=target;
+      while(outer&&outer.parentElement?.localName!=='body')outer=outer.parentElement;
+      targets.push({title:word(target),paragraph:number.get(outer),bookmark:ref[1]});
+    }
+    return targets;
+  }
   for(const [i,set] of [[31,[zh,en,...ch,...sub,ref,...findAll(body,/^附錄[一二三四五六七八九十0-9]/)]],[32,tabs],[33,figs]]){
     const group={31:'M',32:'T',33:'F'}[i];
     const tagged=direct.filter(p=>(styleId(p)||'').startsWith('ThesisIndex'+group));
+    const native=tagged.length?[]:nativeIndex(i);
+    if(native.length){
+      out[i].targets=native.map(t=>t.title);
+      out[i].targetParagraphs=native.map(t=>t.paragraph);
+      out[i].bookmarks=native.map(t=>t.bookmark);
+      continue;
+    }
     const targets=tagged.length?tagged:set.filter(Boolean);
     out[i].targets=targets.map(word);
     out[i].targetParagraphs=targets.map(p=>number.get(p));
@@ -175,6 +201,10 @@ export async function structure(doc,styles,start,zip){
     if(headerCount<0)headerCount=rows.length;
     headerCount=Math.max(headerCount,cells(rows[0]).length<cells(rows[1]).length&&all(rows[0],'gridSpan').length?2:1);
     while(headerCount<rows.length&&cells(rows[headerCount]).some(c=>{const m=all(c,'vMerge')[0];return m&&attr(m,'val')!=='restart';}))headerCount++;
+    // A horizontal span alone does not establish a second header row.
+    // A numeric observation or a hypothesis code starts the data area.
+    if(!all(rows[1],'tblHeader').length&&!all(rows[0],'vMerge').length&&
+        cells(rows[1]).some(c=>/^(?:[+-]?\d+\.\d+|H\d+$)|R2=/.test(compact(word(c)))))headerCount=1;
     return {number:i+1,title,continues,continuation,headerCount,firstCells:cells(rows[0]).length,lastCells:cells(rows.at(-1)).length,
       where:title?loc(prev):loc(all(t,'p')[0]),diagram:!title&&pic(t)&&/^圖\s*\d/.test(word(t.nextElementSibling)),
       rows:rows.map(r=>cells(r).map(c=>compact(word(c))).filter(Boolean))};

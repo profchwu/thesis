@@ -58,7 +58,7 @@ function chapterBlocks(doc,bodyStart,includeReferences=false){
 // Paired 12-point, 1.5-spaced CJK lines measure 23.4 pt in desktop Word
 // with DFKai-SB and 25.8 pt with the bundled Noto fallback in the renderer.
 // Scale only the measurement copy. The downloaded Word retains school spacing.
-async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked,illustratedProse){
+async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked,illustratedProse,manualFlow){
   const {tableChapters}=await import('./table-flow.js');
   const blocks=tableChapters(doc,new Set());
   const nodesById=tracked?.length||illustratedProse?.length?nodes(doc,'p'):[];
@@ -67,6 +67,18 @@ async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked,
   if(Number.isInteger(bodyStart)){
     for(const p of chapterBlocks(doc,bodyStart,includeReferences))if(p.localName==='p')blocks.add(p);
   }
+  if(manualFlow){
+    for(const table of nodes(doc,'tbl')){
+      if(!table.nextElementSibling||!/^\(?續下頁\)?$/.test(key(text(table.nextElementSibling))))continue;
+      for(const p of nodes(table,'p')){
+        if(blocks.has(table))continue;
+        const spacing=first(first(p,'pPr')||p,'spacing');
+        if(get(spacing,'lineRule')==='auto'&&get(spacing,'line')==='360')put(spacing,'line','327');
+      }
+    }
+  }
+  let lastTable;
+  if(manualFlow)lastTable=chapterBlocks(doc,bodyStart).findLast(p=>p.localName==='tbl');
   for(const block of blocks){
     for(const p of block.localName==='p'?[block]:nodes(block,'p')){
       if(nodes(p,'drawing').length||!/[\u3400-\u9fff]/.test(text(p)))continue;
@@ -80,7 +92,11 @@ async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked,
         for(const run of nodes(p,'r')){
           const pr=first(run,'rPr');
           if(!pr||first(pr,'spacing')||!nodes(run,'t').length)continue;
-          const tracking=make(doc,'spacing');put(tracking,'val','-12');pr.append(tracking);
+          const afterTables=lastTable&&(lastTable.compareDocumentPosition(p)&4);
+          const tracking=make(doc,'spacing');
+          const adjustment=afterTables?'-8':'-9';
+          put(tracking,'val',manualFlow?adjustment:'-12');
+          pr.append(tracking);
         }
       }
       if(measured.has(p)){
@@ -100,7 +116,7 @@ async function measurementCopy(bytes,inlineTables,audit){
     if(!z.file(part))continue;
     const d=parse(await z.file(part).async('string'));
     if(inlineTables)for(const f of nodes(d,'tblpPr'))f.remove();
-    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences,audit?.tracked,audit?.illustratedProse);
+    if(audit&&part==='word/document.xml')await calibrateTextMeasurement(d,audit?.bodyStart,audit?.includeReferences,audit?.tracked,audit?.illustratedProse,audit?.manualFlow);
     for(const f of nodes(d,'rFonts')){
       for(const [k,family] of [['ascii','Tinos'],['hAnsi','Tinos'],['eastAsia','Noto Serif TC']]){
         if(f.hasAttributeNS(W,k)){put(f,k,family);f.removeAttributeNS(W,k+'Theme');}
@@ -111,7 +127,7 @@ async function measurementCopy(bytes,inlineTables,audit){
   }
   return zipBytes(z);
 }
-async function render(bytes,fonts,inlineTables,audit=false){
+async function render(bytes,fonts,inlineTables,audit=false,timeout=180000){
   const {WorkerBrowserConverter,createWasmPaths}=await import('./vendor/pagination/browser.js');
   const converter=new WorkerBrowserConverter({...createWasmPaths(url('')),browserWorkerJs:url('browser.worker.global.js'),
     fonts:fonts.map(f=>({filename:f.filename,data:f.data.slice(0)}))});
@@ -123,7 +139,7 @@ async function render(bytes,fonts,inlineTables,audit=false){
       const result=await converter.convert(data,{outputFormat:'pdf'},'thesis.docx');
       return new Blob([result.data],{type:'application/pdf'});
     };
-    return await Promise.race([run(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('分頁引擎逾時，無法確認這份稿件的頁碼。')),180000);})]);
+    return await Promise.race([run(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('分頁引擎逾時，無法確認這份稿件的頁碼。')),timeout);})]);
   }finally{
     clearTimeout(timer);
     // Discard the dedicated WASM heap, including when a conversion times out.
@@ -215,6 +231,104 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
   const bytes=new Uint8Array(await blob.arrayBuffer()),zip=await JSZip.loadAsync(bytes);
   const doc=parse(await zip.file('word/document.xml').async('string'));
   progress('正在瀏覽器量測正文與圖表。首次使用需載入約 95 MB 的分頁引擎和字型…');
+  // Authors may already have split their tables and placed explicit page
+  // breaks. A second layer of inferred breaks pushes those fragments apart.
+  const body=chapterBlocks(doc,bodyStart);
+  const hasCuts=body.some(p=>p.localName==='p'&&/^表\d+[-.‐‑–—]\d+.*\(續\)/.test(key(text(p))));
+  const hasNotices=body.some(p=>p.localName==='p'&&/^\(?續下頁\)?$/.test(key(text(p))));
+  if(checkContinuation&&hasCuts&&hasNotices&&body.some(p=>nodes(p,'br').some(br=>get(br,'type')==='page'))){
+    progress('已找到原稿的續表與換頁，正在依原有分段量測目錄、圖表與頁碼…');
+    const changes=[];
+    // A wide matrix in a section of its own may exceed portrait margins.
+    // Rotate only when the full grid fits the landscape text area.
+    let section=[];
+    for(const block of body){
+      section.push(block);
+      const sect=first(first(block,'pPr')||block,'sectPr');
+      if(!sect)continue;
+      const tables=section.filter(b=>b.localName==='tbl');
+      const isolated=section.every(b=>b.localName==='tbl'||!key(text(b))||/^(表\d|資料來源|[*＊]|註)/.test(key(text(b))));
+      section=[];
+      if(!isolated||tables.length!==1)continue;
+      const size=first(sect,'pgSz'),margin=first(sect,'pgMar');
+      const w=Number(get(size,'w')),h=Number(get(size,'h'));
+      const width=nodes(first(tables[0],'tblGrid')||tables[0],'gridCol').reduce((sum,col)=>sum+Number(get(col,'w')),0);
+      const total=width+Number(get(margin,'left'))+Number(get(margin,'right'));
+      if(size&&margin&&w>0&&total>w&&total<=h){
+        // Release minimum row heights without reducing text or clipping cells.
+        for(const height of nodes(tables[0],'trHeight')){
+          if(get(height,'hRule')!=='exact')height.remove();
+        }
+        // Keep numeric columns legible within an existing fixed line box.
+        for(const run of nodes(tables[0],'r')){
+          const pr=first(run,'rPr');
+          if(!pr||first(pr,'sz')||!first(run,'t'))continue;
+          const size=make(doc,'sz');put(size,'val','20');pr.append(size);
+        }
+        changes.push('獨立寬表轉橫式，未指定字級的表格文字設為 10 點：'+key(text(tables[0].previousElementSibling)).slice(0,42));
+        put(size,'w',h);put(size,'h',w);put(size,'orient','landscape');
+      }
+    }
+    const tableNumber=p=>p?.localName==='p'&&key(text(p)).match(/^表\d+[-.‐‑–—]\d+/)?.[0];
+    for(const table of body){
+      if(table.localName!=='tbl')continue;
+      const caption=table.previousElementSibling,notice=table.nextElementSibling;
+      const id=tableNumber(caption);
+      if(id&&notice?.localName==='p'&&!notice.textContent.trim()&&!nodes(notice,'drawing').length&&
+          tableNumber(notice.nextElementSibling)===id&&/\(續\)$/.test(key(text(notice.nextElementSibling)))&&
+          !nodes(notice,'sectPr').length&&!nodes(notice,'br').length){
+        const run=make(doc,'r'),label=make(doc,'t');
+        changes.push(id+' 補入續下頁提示');
+        label.textContent='(續下頁)';run.append(label);notice.append(run);
+      }
+      if(!id||!notice||!/^\(?續下頁\)?$/.test(key(text(notice))))continue;
+      let next=notice.nextElementSibling;
+      while(next?.localName==='p'&&!key(text(next)))next=next.nextElementSibling;
+      if(!next||tableNumber(next)!==id)continue;
+      if(/\(績\)/.test(key(text(next))))changes.push(id+' 更正續表標記');
+      for(const t of nodes(next,'t'))t.textContent=t.textContent.replace(/([（(])績([)）])/g,'$1續$2');
+      if(next===notice.nextElementSibling&&!nodes(notice,'sectPr').length&&!nodes(notice,'br').length)pageBreak(next);
+      const following=next.nextElementSibling;
+      if(following?.localName!=='tbl'||nodes(table,'tr').length<15)continue;
+      // Keep a multi-row heading with its first data row on the same page.
+      const rows=nodes(table,'tr');
+      if(nodes(rows[0],'gridSpan').length){
+        for(const row of rows.slice(0,2))for(const p of nodes(row,'p')){
+          const pr=properties(p);
+          let keep=first(pr,'keepNext');
+          if(!keep){keep=make(doc,'keepNext');pr.insertBefore(keep,first(pr,'pStyle')?.nextSibling||pr.firstChild);}
+          put(keep,'val','1');
+        }
+      }
+    }
+    for(const heading of body){
+      if(heading.localName!=='p'||!/^第.{1,4}節/.test(key(text(heading))))continue;
+      const lead=heading.nextElementSibling;
+      if(lead?.localName==='p'&&key(text(lead)).length>=50&&key(text(lead)).length<=200&&!nodes(lead,'drawing').length){
+        const pr=properties(lead);
+        if(!first(pr,'keepLines')&&lead.nextElementSibling?.localName==='p'&&/^[一壹1][、.]/.test(key(text(lead.nextElementSibling)))){
+          const keep=make(doc,'keepLines');
+          pr.insertBefore(keep,Array.from(pr.children).find(n=>!['pStyle','keepNext'].includes(n.localName))||null);
+        }
+      }
+      const source=heading.previousElementSibling,caption=source?.previousElementSibling;
+      if(source&&caption&&/^資料來源/.test(key(text(source)))&&/^圖\d/.test(key(text(caption))))pageBreak(heading);
+    }
+    zip.file('word/document.xml',serialize(doc));
+    const prepared=await zipBytes(zip);
+    const illustratedProse=nodes(doc,'p').flatMap((p,i)=>
+      i>=bodyStart&&p.parentElement.localName==='body'&&key(text(p)).length>=25?[i+1]:[]);
+    const options={bodyStart,includeReferences:true,illustratedProse,manualFlow:true};
+    let proof;
+    try{
+      proof=await render(prepared,fonts,false,options,60000);
+    }catch(error){
+      if(!error.message.includes('分頁引擎逾時'))throw error;
+      progress('分頁引擎未回應，正在重新啟動並重試一次…');
+      proof=await render(prepared,fonts,false,options,120000);
+    }
+    return {changes,fittedCount:0,word:new Blob([prepared],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};
+  }
   const firstPass=await render(bytes,fonts,true);
   const protectedBreaks=new Set(nodes(doc,'p').filter(p=>{
     const br=first(p.firstElementChild||p,'pageBreakBefore');
