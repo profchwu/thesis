@@ -32,6 +32,40 @@ function content(node){
   return out;
 }
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// The only permitted spelling change is the last character inside the
+// parenthesized marker of a uniquely identified continuation of table 4-1.
+export function table41Marker(doc){
+  const body=all(doc,'body')[0];
+  if(!body)return null;
+  const text=p=>all(p,'t').map(t=>t.textContent).join('');
+  const header=t=>direct(direct(t,'tr')[0],'tc').map(text);
+  const para=p=>p?.namespaceURI===W&&p.localName==='p';
+  const table=t=>t?.namespaceURI===W&&t.localName==='tbl'&&direct(t,'tr').length>1;
+  const matches=[];
+  for(const p of direct(body,'p')){
+    const title=text(p);
+    if(!/^表\s*4-1\s+\S.*\(績\)$/u.test(title)||!table(p.nextElementSibling))continue;
+    if(p.querySelector('instrText,fldChar,drawing,pict,del,ins,txbxContent'))continue;
+    let notice=p.previousElementSibling;
+    while(para(notice)&&!content(notice).length&&!notice.querySelector('drawing,pict,object,fldChar'))notice=notice.previousElementSibling;
+    if(!para(notice)||!['(續下頁)','（續下頁）'].includes(text(notice).trim()))continue;
+    const prior=notice.previousElementSibling;
+    if(!table(prior)||!para(prior.previousElementSibling)||text(prior.previousElementSibling)!==title.slice(0,-3))continue;
+    const cells=header(prior);
+    if(!cells.some(s=>s.trim())||!same(cells,header(p.nextElementSibling)))continue;
+    let offset=title.length-2;
+    for(const node of all(p,'t')){
+      if(offset<node.textContent.length){
+        if(node.childNodes.length===1&&node.firstChild.nodeType===3&&node.textContent[offset]==='績'){
+          matches.push({node:node.firstChild,offset});
+        }
+        break;
+      }
+      offset-=node.textContent.length;
+    }
+  }
+  return matches.length===1?matches[0]:null;
+}
 function record(p,position){
   const payload=content(p);
   const text=all(p,'t').map(t=>t.textContent).join('');
@@ -124,10 +158,17 @@ function verifyBody(source,target,updates){
   }
   return {changed,entries,merged,notices,headers};
 }
-export async function verifyOriginal(bytes,blob,updates=[]){
+export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false){
   const [original,result]=await Promise.all([JSZip.loadAsync(bytes),JSZip.loadAsync(await blob.arrayBuffer())]);
   const main='word/document.xml';
   const [a,b]=await Promise.all([read(original,main),read(result,main)]);
+  // Derive the expected one-character delta again from the uploaded XML.
+  // Compare every run, including the rest of that exact caption, as usual.
+  if(correctTable41){
+    const marker=table41Marker(a);
+    if(!marker)fail('表 4-1 續表標記');
+    marker.node.replaceData(marker.offset,1,'續');
+  }
   const report=verifyBody(a,b,updates);
   for(const name of Object.keys(original.files)){
     if(/^word\/(?:media|embeddings)\/.+/i.test(name)&&!original.files[name].dir){

@@ -25,6 +25,24 @@ export async function runContentTests(){
     try{await verifyOriginal(source,await make(a,b));throw Error('Undetected change: '+a);}
     catch(e){if(!e.message.includes('原稿內容保護'))throw e;caught++;}
   }
+  const table=n=>'<w:tbl><w:tr><w:tc>'+p('人數')+'</w:tc></w:tr><w:tr><w:tc>'+p(n)+'</w:tc></w:tr></w:tbl>';
+  const pair=p('表4-1 統計')+table('123')+p('(續下頁)')+'<w:p/>'+
+    '<w:p><w:r><w:t>表4-1 統計(</w:t></w:r><w:r><w:t>績</w:t></w:r><w:r><w:t>)</w:t></w:r></w:p>'+table('34');
+  const pack=body=>new JSZip().file('word/document.xml','<w:document '+ns+'><w:body>'+body+'</w:body></w:document>').generateAsync({type:'blob'});
+  const corrected=pair.replace('績','續');
+  const input=await (await pack(pair)).arrayBuffer();
+  await verifyOriginal(input,await pack(corrected),[],true);
+  for(const [before,after,allowed] of [
+    [pair,corrected,false],[pair,pair,true],[pair,corrected.replace('34','35'),true],
+    [pair,corrected.replace('統計(','樣本('),true],[pair,corrected.replace('續</w:t>','續 </w:t>'),true],
+    ...[pair.replaceAll('4-1','4-10'),pair.replaceAll('4-1','4-1-1'),pair.replaceAll('4-1','4-2'),pair.replace('人數','人次'),
+      pair.replace('續下頁','下頁'),pair.replace('統計(','其他('),pair+pair].map(s=>[s,s.replace('績','續'),true])
+  ]){
+    try{
+      await verifyOriginal(await (await pack(before)).arrayBuffer(),await pack(after),[],allowed);
+      throw Error('Unexpected table marker exception');
+    }catch(e){if(!e.message.includes('原稿內容保護'))throw e;caught++;}
+  }
   const xml=new DOMParser().parseFromString('<w:document '+ns+'><w:body>'+p('第壹章 緒論')+p('第一節 研究目的')+p('正文原文')+'</w:body></w:document>','application/xml');
   const settings={typography:(await (await fetch('./kinmen.json')).json()).samples.typography,size:12,line:1.5};
   const ensure=(el,name)=>{

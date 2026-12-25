@@ -1,4 +1,5 @@
 import {typography} from './typography.js';
+import {table41Marker} from './content-guard.js';
 import {embedLinkedCharts} from './chart-data.js';
 import {prepareTables} from './continuation.js';
 import {structure,applyStructure} from './structure.js';
@@ -19,7 +20,7 @@ export async function inspectDocx(zip,{template=false}={}){const doc=parse(await
 const start=bodyIndex(doc,styles);
 const samples=template&&start>=0?sampleRules(doc,styles):{};
 if(template&&start>=0&&styles)samples.structureProfile=(await structure(doc,styles,start,zip)).out;
-return {paragraphs,start,...(template?{samples}:{})};}
+return {paragraphs,start,...(template?{samples}:{hasTable41Marker:!!table41Marker(doc)})};}
 export function readRequirement(raw){const t=raw.normalize('NFKC').replace(/\s+/g,' ').replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu,'$1');const rules={};const put=(key,value,evidence)=>{rules[key]={value:String(value),enabled:true,evidence:'原文：'+evidence.trim().slice(0,140)};};
 const unique=(key,matches,convert=m=>m[1])=>{const values=matches.map(convert);if(new Set(values).size===1&&matches.length)put(key,values[0],matches[0][0]);};
 if(/A4/i.test(t)&&!/(?:A3|Letter|B5)/i.test(t))put('paper','A4',t.match(/.{0,15}A4.{0,28}/i)[0]);
@@ -39,6 +40,12 @@ if(/(?:各頁|每頁)[^。]{0,12}(?:正下方|下方中央)[^。]{0,12}(?:頁數
 return rules;}
 export async function formatDocx(bytes,settings,start,{preview=false}={}){const zip=await openDocx(bytes),doc=parse(await zip.file('word/document.xml').async('string')),paragraphs=elements(doc,'p');if(!Number.isInteger(start)||start<0||start>=paragraphs.length)throw Error('正文起始段落不正確。');const originalFormula=Array.from(doc.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath')).map(xml).join('');const changes=[],warnings=[],locations=[],counts={font:0,size:0,color:0,line:0};const styles=zip.file('word/styles.xml')?parse(await zip.file('word/styles.xml').async('string')):null;
 const profile=settings.structureProfile;
+if(settings.correctTable41){
+  const marker=table41Marker(doc);
+  if(!marker||!settings.typography||profile?.[39]?.value!=='續下頁／（續）')throw Error('未能確認表 4-1 續表標記，已停止修改。');
+  marker.node.replaceData(marker.offset,1,'續');
+  changes.push('表 4-1 續表標記「(績)」改為「(續)」，僅更正 1 字。');
+}
 const semanticStart=start||bodyIndex(doc,styles);
 if(profile && semanticStart>=0)await applyStructure(doc,styles,semanticStart,zip,profile,{changes,warnings,locations,ensure,set});
 const originalText=elements(doc,'t').map(n=>n.textContent).join('\u0000');
