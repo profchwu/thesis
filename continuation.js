@@ -2,10 +2,12 @@ const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const children=(n,k)=>Array.from(n.children).filter(c=>c.namespaceURI===W&&c.localName===k);
 const contents=n=>Array.from(n.getElementsByTagNameNS(W,'t')).map(t=>t.textContent).join('');
 const tableId=s=>s.normalize('NFKC').replace(/\s+/g,'').match(/^表(\d+)[.‐‑‒–—－-]+(\d+)/)?.slice(1).join('-');
-function newText(doc,text,breakPage=false){
+function newText(doc,text,source,breakPage=false){
   const el=n=>doc.createElementNS(W,'w:'+n),p=el('p'),pp=el('pPr'),r=el('r'),t=el('t');
   const prop=el(breakPage?'pageBreakBefore':'jc');prop.setAttributeNS(W,'w:val',breakPage?'1':'right');pp.append(prop);
   if(breakPage)pp.prepend(el('keepNext'));
+  const font=Array.from(source.getElementsByTagNameNS(W,'rFonts')).find(f=>f.hasAttributeNS(W,'eastAsia')||f.hasAttributeNS(W,'ascii'));
+  if(font){const pr=el('rPr');pr.append(font.cloneNode(true));r.append(pr);}
   t.textContent=text;r.append(t);p.append(pp,r);return p;
 }
 export function prepareTables(doc,request,api){
@@ -59,7 +61,7 @@ export function prepareTables(doc,request,api){
         }
         next.append(copy);}
       let move=tail;while(move){const sibling=move.nextElementSibling;next.append(move);move=sibling;}
-      table.after(newText(doc,'（續下頁）'),newText(doc,title+'（續）',true),next);parts.push(next);
+      table.after(newText(doc,'（續下頁）',table),newText(doc,title+'（續）',table,true),next);parts.push(next);
     }
     for(const part of parts){
       const segment=children(part,'tr');

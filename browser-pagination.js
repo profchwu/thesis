@@ -337,8 +337,22 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
           tableNumber(notice.nextElementSibling)===id&&/\(續\)$/.test(key(text(notice.nextElementSibling)))&&
           !nodes(notice,'sectPr').length&&!nodes(notice,'br').length){
         const run=make(doc,'r'),label=make(doc,'t');
+        const fonts=nodes(caption,'r').map(r=>nodes(r,'rFonts')[0]).find(f=>get(f,'eastAsia'));
+        if(fonts){const pr=make(doc,'rPr');pr.append(fonts.cloneNode(true));run.append(pr);}
         changes.push(id+' 補入續下頁提示');
         label.textContent='(續下頁)';run.append(label);notice.append(run);
+      }
+      // Give long decimal results room within a fixed, narrow column.
+      const grid=first(table,'tblGrid'),pr=first(table,'tblPr');
+      if(id&&grid&&pr&&get(first(pr,'tblLayout'),'type')==='fixed'&&!first(pr,'tblCellMar')&&
+        nodes(grid,'gridCol').filter(c=>Number(get(c,'w'))<1000).length>=4&&
+        nodes(table,'p').some(p=>/\d+\.\d{3}/.test(text(p)))){
+        const margins=make(doc,'tblCellMar');
+        for(const side of ['left','right']){
+          const margin=make(doc,side);put(margin,'type','dxa');put(margin,'w','40');margins.append(margin);
+        }
+        pr.insertBefore(margins,first(pr,'tblLook')||null);
+        changes.push(id+' 縮小窄欄表格的左右內距，減少數值斷行');
       }
       if(!id||!notice||!/^\(?續下頁\)?$/.test(key(text(notice))))continue;
       let next=notice.nextElementSibling;
@@ -360,12 +374,16 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
         }
       }
     }
+    const lastSection=body.findLast(p=>p.localName==='p'&&/^第.{1,4}節/.test(key(text(p))));
     for(const heading of body){
       if(heading.localName!=='p'||!/^第.{1,4}節/.test(key(text(heading))))continue;
       const lead=heading.nextElementSibling;
-      if(lead?.localName==='p'&&key(text(lead)).length>=50&&key(text(lead)).length<=200&&!nodes(lead,'drawing').length){
+      // Keep a short opening paragraph of the closing section together
+      // so the heading cannot be stranded with only a line or two.
+      const closing=heading===lastSection&&profile?.[39]?.tableFonts?.cjk;
+      if(lead?.localName==='p'&&key(text(lead)).length>=50&&key(text(lead)).length<=(closing?240:200)&&!nodes(lead,'drawing').length){
         const pr=properties(lead);
-        if(!first(pr,'keepLines')&&lead.nextElementSibling?.localName==='p'&&/^[一壹1][、.]/.test(key(text(lead.nextElementSibling)))){
+        if(!first(pr,'keepLines')&&lead.nextElementSibling?.localName==='p'&&(closing||/^[一壹1][、.]/.test(key(text(lead.nextElementSibling))))){
           const keep=make(doc,'keepLines');
           pr.insertBefore(keep,Array.from(pr.children).find(n=>!['pStyle','keepNext'].includes(n.localName))||null);
         }

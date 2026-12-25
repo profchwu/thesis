@@ -97,10 +97,17 @@ export async function verifyPages(file,profile,{measurement=false}={}){
         const entry=entries.find(e=>clean(e.title)===clean(f.title));
         const page=entry&&pages.slice(firstBody).find(p=>p.number===entry.page);
         const loc=(entry?'正文第 '+entry.page+' 頁，':'')+f.where;
-        if(f.labels?.length)where.push(loc);
-        if(!entry||!(f.inline||diagramBelow(f,page)))pending.push(loc);
+        const label=clean(f.title).match(/^圖\d+[-.]\d+/)?.[0]||f.title;
+        if(entry)where.push(label+'（'+entry.page+'）');
+        const leaf=pages.indexOf(page);
+        const inline=f.inline&&(!destinations||destinations.paragraphs[f.inlineId]===leaf);
+        if(!entry||!(inline||diagramBelow(f,page,destinations,leaf)))pending.push(loc);
       }
-      result[38]={pass:flow.length>0&&!pending.length,detail:(flow.length-pending.length)+'/'+flow.length+' 個圖說通過圖下位置檢核',where:(pending.length?pending:where).join('；')||'全文各圖說'};
+      const found=new Set(flow.map(f=>clean(f.title)));
+      const missing=targets.filter(t=>!found.has(clean(t)));
+      pending.push(...missing);
+      const total=flow.length+missing.length;
+      result[38]={pass:total>0&&!pending.length,detail:(total-pending.length)+'/'+total+' 個圖說通過圖下位置檢核',where:pending.length?pending.join('；'):'正文頁碼 '+where.join('、')};
 
     }
     if(id===31&&profile[34]?.value==='章首另頁'&&chapters.length){

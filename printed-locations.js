@@ -37,7 +37,38 @@ export function reportPositions(pages,firstBody,heads,profile,results,destinatio
   }
   return pos;
 }
-export function diagramBelow(flow,page){
+function floatingAbove({parts,caption,id},page,cap,layout,leaf){
+  // PDF coordinates grow upwards. Word offsets are measured down from the
+  // paragraph. Use the printed baseline as an independent caption check.
+  if(!layout||layout.paragraphs[id]!==leaf||!parts.length)return false;
+  const top=layout.tops[id]-(caption?.offset||0);
+  const size=Math.max(...cap.items.map(t=>t.height));
+  if(!(size>0&&top>cap.y&&top-cap.y<=(caption?.height||2*size)+2))return false;
+  return parts.every(({id,offset,height,labels})=>{
+    if(layout.paragraphs[id]!==leaf)return false;
+    const start=layout.tops[id]-offset,end=start-height;
+    if(!(start>top&&end>=0))return false;
+    const band=norm(page.items.filter(t=>t.transform[5]<=start+2&&t.transform[5]>=Math.max(top-1,end-2)).map(t=>t.str).join(''));
+    // Groups may have transparent padding below the last visible shape.
+    // In that case require all diagram text above the caption and an
+    // independently positioned caption box. Never accept partial matches.
+    const fits=end>=cap.y+size*.6;
+    if(!labels.length)return fits;
+    if(!band){
+      // Some groups have no selectable PDF text. Do not accept their
+      // geometry if their labels actually appear below the caption.
+      const below=norm(page.items.filter(t=>t.transform[5]<cap.y-3).map(t=>t.str).join(''));
+      return fits&&!labels.every(label=>below.includes(norm(label)));
+    }
+    if(!fits&&!(caption&&labels.length>=2&&end>=cap.y-height*.05))return false;
+    return labels.every(label=>band.includes(norm(label)));
+  });
+}
+export function diagramBelow(flow,page,layout,leaf){
+  if(flow.floating&&page){
+    const hits=page.lines.filter(l=>norm(l.text)===norm(flow.title));
+    return hits.length===1&&floatingAbove(flow.floating,page,hits[0],layout,leaf);
+  }
   if(!flow.contained||!flow.labels?.length||!page)return false;
   const cap=page.lines.find(l=>norm(l.text)===norm(flow.title));
   if(!cap)return false;

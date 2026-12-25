@@ -21,6 +21,15 @@ export function assess(source,output,rules,enabled){
     const selected=id<14?!!rules[keys[index]]?.enabled:enabled.has(id);
     const manual=(visual.has(id)&&!output.structureProfile?.[id]?.verified)||!expected||!actual;
     let status=!selected?'未選取':manual?'待人工確認':expected===actual?'符合':'不符';
+    if((id===10||id===11)&&selected&&enabled.has(39)){
+      const key=keys[index],family=source.structureProfile?.[39]?.tableFonts?.[key];
+      const checked=output.structureProfile?.[39]?.fontCheck;
+      if(family===expected&&expected&&checked?.count){
+        const mixed=checked[key].some(name=>name!==family);
+        return {id,name:name.replace('正文','正文及圖表'),expected,actual:mixed?actual+'；圖表混用 '+checked[key].join('、'):actual,
+          selected,status:mixed?'不符':status,where:'正文、表格與圖表標題（'+checked.count+' 個圖表文字片段）'};
+      }
+    }
     if(id===19&&expected==='中英文'&&selected&&output.structureProfile?.[19]?.absent)return {id,name,expected,actual:output.structureProfile[19].absent,selected,status:'不符',where:location(output,id)};
     if(id===22&&selected&&!actual&&output.structureProfile?.[22]?.missing)status='缺件';
     return {id,name,expected,actual,selected,status,where:location(output,id)};

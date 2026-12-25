@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {diagramBelow} from '../printed-locations.js';
+import {assess} from '../layout-audit.js';
+
+const layout={paragraphs:{1:4,2:4},tops:{1:710,2:540}};
+const floating={id:2,parts:[{id:1,offset:10,height:150,labels:['起點','終點']}]};
+const flow={title:'圖 2-1 流程圖',floating};
+const cap={text:flow.title,y:527,items:[{height:12}]};
+const item=(str,y)=>({str,transform:[1,0,0,1,20,y]});
+const page={lines:[cap],items:[item('起點',660),item('終點',578)]};
+const pass=()=>diagramBelow(flow,page,layout,4);
+assert.ok(pass());
+layout.paragraphs[1]=3;
+assert.ok(!pass());
+layout.paragraphs[1]=4;
+page.items[1]=item('終點',420);
+assert.ok(!pass());
+page.items[1]=item('終點',578);
+floating.caption={height:16,offset:0};
+assert.ok(pass());
+floating.caption.offset=-180;
+assert.ok(!pass());
+floating.caption.offset=0;
+page.lines.push(cap);
+assert.ok(!pass());
+
+const source={cjk:{value:'標楷體'},structureProfile:{39:{tableFonts:{cjk:'標楷體'}}}};
+const check={count:2,cjk:['標楷體']};
+const output={cjk:source.cjk,structureProfile:{39:{fontCheck:check}}};
+const status=()=>assess(source,output,{cjk:{enabled:true}},new Set([39]))[9].status;
+assert.equal(status(),'符合');
+check.cjk.push('佈景字型');
+assert.equal(status(),'不符');

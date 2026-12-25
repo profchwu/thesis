@@ -43,10 +43,38 @@ if(profile && semanticStart>=0)await applyStructure(doc,styles,semanticStart,zip
 const originalText=elements(doc,'t').map(n=>n.textContent).join('\u0000');
 const styleMap=new Map(styles?elements(styles,'style').map(s=>[attr(s,'styleId'),s]):[]);function specialStyle(id,seen=new Set()){if(!id||seen.has(id))return false;seen.add(id);const s=styleMap.get(id);if(/heading|title|caption|toc|標題|标题|圖說|图说/i.test(id+' '+attr(s&&child(s,'name'),'val')))return true;if(s&&elements(s,'outlineLvl').some(n=>Number(attr(n,'val'))<9))return true;return s?specialStyle(attr(child(s,'basedOn'),'val'),seen):false;}
 const hasAncestor=(p,name)=>{let node=p.parentElement;while(node){if(node.namespaceURI===W&&node.localName===name)return true;node=node.parentElement;}return false;};let skipped=0,eligible=0;
-for(let i=start;i<paragraphs.length;i++){const p=paragraphs[i],text=elements(p,'t').map(t=>t.textContent).join(''),pp=child(p,'pPr');if(!text.trim())continue;const ps=attr(pp&&child(pp,'pStyle'),'val');if(hasAncestor(p,'tbl')||hasAncestor(p,'txbxContent')||specialStyle(ps)||(pp&&elements(pp,'outlineLvl').some(n=>Number(attr(n,'val'))<9))||/^(第[一二三四五六七八九十百壹貳參\d]+[章節]|Chapter\s+\d+|[圖表]\s*\d|Figure\s*\d|Table\s*\d|摘要$|Abstract$|參考文獻$)/i.test(text.trim())||elements(p,'drawing').length||p.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath').length||elements(p,'instrText').length||elements(p,'fldSimple').length){skipped++;continue;}eligible++;const previousCounts={...counts};if(settings.line!==undefined){const pr=ensure(p,'pPr'),spacing=ensure(pr,'spacing');let changed=set(spacing,'line',Math.round(settings.line*240));changed=set(spacing,'lineRule','auto')||changed;changed=set(ensure(pr,'snapToGrid'),'val','0')||changed;if(changed)counts.line++;}
-for(const r of elements(p,'r')){if(!elements(r,'t').length||hasAncestor(r,'del')||elements(r,'fldChar').length)continue;const pr=ensure(r,'rPr');if(settings.cjk||settings.latin){const f=ensure(pr,'rFonts');let changed=false;for(const [name,value]of [['eastAsia',settings.cjk],['ascii',settings.latin],['hAnsi',settings.latin]])if(value){changed=set(f,name,value)||changed;const theme=name==='eastAsia'?'eastAsiaTheme':name+'Theme';if(f.hasAttributeNS(W,theme)){f.removeAttributeNS(W,theme);changed=true;}}if(changed)counts.font++;}if(settings.size){let changed=set(ensure(pr,'sz'),'val',Math.round(settings.size*2));changed=set(ensure(pr,'szCs'),'val',Math.round(settings.size*2))||changed;if(changed)counts.size++;}if(settings.color){const color=ensure(pr,'color');let changed=set(color,'val','000000');for(const a of ['themeColor','themeTint','themeShade'])if(color.hasAttributeNS(W,a)){color.removeAttributeNS(W,a);changed=true;}if(changed)counts.color++;}}
+function applyFonts(pr,fonts){
+  if(fonts.cjk||fonts.latin){const f=ensure(pr,'rFonts');let changed=false;for(const [name,value]of [['eastAsia',fonts.cjk],['ascii',fonts.latin],['hAnsi',fonts.latin]])if(value){changed=set(f,name,value)||changed;const theme=name==='eastAsia'?'eastAsiaTheme':name+'Theme';if(f.hasAttributeNS(W,theme)){f.removeAttributeNS(W,theme);changed=true;}}if(changed)counts.font++;}
+}
+const tableFonts={},sharedFonts={};
+for(const key of ['cjk','latin']){
+  const family=profile?.[39]?.tableFonts?.[key];
+  if(settings[key]&&family){
+    tableFonts[key]=family;
+    if(family===settings[key])sharedFonts[key]=family;
+  }
+}
+for(let i=start;i<paragraphs.length;i++){const p=paragraphs[i],text=elements(p,'t').map(t=>t.textContent).join(''),pp=child(p,'pPr');if(hasAncestor(p,'tbl')||/^[圖表]\s*\d|^[（(]續下頁/.test(text.trim())){
+  const fonts=/^圖/.test(text.trim())?sharedFonts:tableFonts;
+  if((fonts.cjk||fonts.latin)&&!p.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath').length)for(const pr of elements(p,'rPr')){
+    if(pr.parentElement.localName==='pPr'||!child(pr.parentElement,'t'))applyFonts(pr,fonts);
+  }
+}
+if(!text.trim())continue;const ps=attr(pp&&child(pp,'pStyle'),'val');if(hasAncestor(p,'tbl')||hasAncestor(p,'txbxContent')||specialStyle(ps)||(pp&&elements(pp,'outlineLvl').some(n=>Number(attr(n,'val'))<9))||/^(第[一二三四五六七八九十百壹貳參\d]+[章節]|Chapter\s+\d+|[圖表]\s*\d|Figure\s*\d|Table\s*\d|摘要$|Abstract$|參考文獻$)/i.test(text.trim())||elements(p,'drawing').length||p.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath').length||elements(p,'instrText').length||elements(p,'fldSimple').length){
+  skipped++;
+  const fonts=hasAncestor(p,'tbl')||/^表\s*\d|^[（(]續下頁/.test(text.trim())?tableFonts:sharedFonts;
+  if(fonts.cjk||fonts.latin)for(const r of elements(p,'r')){
+    if(!child(r,'t')||hasAncestor(r,'del')||r.closest('oMath'))continue;
+    const pr=ensure(r,'rPr');
+    if(/symbol|dingbat|wingdings|webdings/i.test(attr(child(pr,'rFonts'),'ascii')||''))continue;
+    applyFonts(pr,fonts);
+  }
+  continue;
+}eligible++;const previousCounts={...counts};if(settings.line!==undefined){const pr=ensure(p,'pPr'),spacing=ensure(pr,'spacing');let changed=set(spacing,'line',Math.round(settings.line*240));changed=set(spacing,'lineRule','auto')||changed;changed=set(ensure(pr,'snapToGrid'),'val','0')||changed;if(changed)counts.line++;}
+for(const r of elements(p,'r')){if(!elements(r,'t').length||hasAncestor(r,'del')||elements(r,'fldChar').length)continue;const pr=ensure(r,'rPr');applyFonts(pr,settings);if(settings.size){let changed=set(ensure(pr,'sz'),'val',Math.round(settings.size*2));changed=set(ensure(pr,'szCs'),'val',Math.round(settings.size*2))||changed;if(changed)counts.size++;}if(settings.color){const color=ensure(pr,'color');let changed=set(color,'val','000000');for(const a of ['themeColor','themeTint','themeShade'])if(color.hasAttributeNS(W,a)){color.removeAttributeNS(W,a);changed=true;}if(changed)counts.color++;}}
 const affected=Object.keys(counts).filter(k=>counts[k]>previousCounts[k]).map(k=>({font:'字型',size:'字級',color:'文字顏色',line:'行距'})[k]);if(affected.length)locations.push(`第 ${i+1} 個段落「${text.slice(0,70)}${text.length>70?'…':''}」：${affected.join('、')}。`);
 }
+if(Object.keys(tableFonts).length)changes.push('表格與表題依範例套用 '+Object.values(tableFonts).join('、')+'。與正文相同的字型也套用至圖說、文字方塊與章節標題。');
 if(counts.font)changes.push(`字型：${[settings.cjk&&'中文 '+settings.cjk,settings.latin&&'英文 '+settings.latin].filter(Boolean).join('；')}。調整 ${counts.font} 個文字片段。`);if(counts.size)changes.push(`本文字級：${settings.size} pt。調整 ${counts.size} 個文字片段。`);if(counts.color)changes.push(`本文文字改為黑色：${counts.color} 個文字片段。`);if(counts.line)changes.push(`本文 ${settings.line} 倍行距，關閉段落對齊格線：${counts.line} 個段落。`);
 const allSections=elements(doc,'sectPr').filter(s=>!hasAncestor(s,'sectPrChange'));const sections=allSections.filter(s=>{const p=s.parentElement?.localName==='pPr'?s.parentElement.parentElement:null;return !p||paragraphs.indexOf(p)>=start;});let paperCount=0,marginCount=0;const twips=cm=>Math.round(cm/2.54*1440);for(const s of sections){const beforePaper=paperCount,beforeMargin=marginCount;if(settings.paper){const size=ensure(s,'pgSz'),dims=settings.paper==='A4'?[11906,16838]:[12240,15840];if(attr(size,'orient')==='landscape'||Number(attr(size,'w'))>Number(attr(size,'h')))dims.reverse();let changed=set(size,'w',dims[0]);changed=set(size,'h',dims[1])||changed;if(changed)paperCount++;}let changed=false;for(const key of ['top','bottom','left','right'])if(settings[key]!==undefined)changed=set(ensure(s,'pgMar'),key,twips(settings[key]))||changed;if(changed)marginCount++;if(paperCount>beforePaper||marginCount>beforeMargin)locations.push(`第 ${allSections.indexOf(s)+1} 節：${[paperCount>beforePaper?'紙張大小／方向':'',marginCount>beforeMargin?'頁面邊界':''].filter(Boolean).join('、')}（此節全部頁面）。`);}
 if(settings.coverMargins){
@@ -87,7 +115,7 @@ if(settings.repairIndexes && semanticStart>0){
   if(count)changes.push('已將 '+count+' 筆目錄頁碼連至正文書籤。');
 }
 zip.file('word/document.xml',xml(doc));
-warnings.push(`文字格式處理範圍：第 ${start+1} 個段落起的 ${eligible} 個一般段落；保留 ${skipped} 個標題、表格、圖說、公式或欄位段落的原格式。`);if(start>0)warnings.push('頁面設定以「節」為單位；正文起點與前置頁若屬同一節，該節全部頁面會一併套用。');if(elements(doc,'ins').length||elements(doc,'del').length)warnings.push('文件含追蹤修訂，已保留；建議在 Word 確認修訂狀態。');warnings.push('字型須在開啟檔案的電腦上安裝，否則 Word 可能代換字型。橫向跨頁、圖表寬度及特殊章節請另行確認。');if(preview)return{changes,warnings,locations};const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE',compressionOptions:{level:6}});return{blob,changes,warnings,locations};}
+warnings.push(`文字格式處理範圍：第 ${start+1} 個段落起的 ${eligible} 個一般段落；另有 ${skipped} 個特殊段落不套用一般正文行距和字級。`);if(start>0)warnings.push('頁面設定以「節」為單位；正文起點與前置頁若屬同一節，該節全部頁面會一併套用。');if(elements(doc,'ins').length||elements(doc,'del').length)warnings.push('文件含追蹤修訂，已保留；建議在 Word 確認修訂狀態。');warnings.push('字型須在開啟檔案的電腦上安裝，否則 Word 可能代換字型。橫向跨頁、圖表寬度及特殊章節請另行確認。');if(preview)return{changes,warnings,locations};const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE',compressionOptions:{level:6}});return{blob,changes,warnings,locations};}
 export function applyMeasuredCuts(doc,request){
   const changes=[];
   prepareTables(doc,request,{ensure,set,changes,warnings:[],locations:[],onlyPlanned:true});

@@ -9,6 +9,31 @@ const compact=s=>s.normalize('NFKC').replace(/\s+/g,'');
 const chapter=/^第[一二三四五六七八九十壹貳參肆伍陸\d]+章/;
 const section=/^第[一二三四五六七八九十\d]+節/;
 const pic=p=>all(p,'drawing').length||all(p,'pict').length;
+const wpNS='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const drawings=(p,key)=>Array.from(p.getElementsByTagNameNS(wpNS,key));
+// Only read DrawingML. AlternateContent's VML fallback repeats the same caption.
+function floatingFigure(p,number){
+  const parts=[];
+  let caption;
+  for(let q=p;q?.localName==='p';q=q.previousElementSibling){
+    if(q!==p&&(all(q,'sectPr').length||all(q,'br').some(b=>attr(b,'type')==='page')||
+      all(q,'t').some(t=>t.textContent.trim()&&!t.closest('txbxContent'))||drawings(q,'inline').length))break;
+    for(const a of drawings(q,'anchor')){
+      const v=drawings(a,'positionV')[0],offset=drawings(a,'posOffset').find(o=>o.parentElement===v);
+      const extent=drawings(a,'extent')[0];
+      const labels=all(a,'txbxContent').map(word).filter(Boolean);
+      const part={id:number.get(q),offset:Number(offset?.textContent)/12700,height:Number(extent?.getAttribute('cy'))/12700,labels};
+      if(v?.getAttribute('relativeFrom')!=='paragraph'||!Number.isFinite(part.offset)||!(part.height>0)||
+        ['1','true'].includes(a.getAttribute('hidden')))return null;
+      if(labels.length===1&&/^圖\d+[‑‐–—.－-]+\d+/.test(compact(labels[0]))){
+        if(q!==p||caption)return null;
+        caption=part;
+      }else parts.push(part);
+    }
+    if(parts.some(t=>t.labels.length!==1)||one(one(q,'pPr'),'pageBreakBefore'))break;
+  }
+  return parts.length?{parts,caption,id:number.get(p)}:null;
+}
 const cap=/^[圖表]\d+[‑‐–—.－-]+\d+/;
 export const names=['校名字級','班別字級','學位名稱字級','封面前三行對齊','正式稿封面名稱','中英文題名','研究生與指導教授','年月','簽署的考試審定書','中文摘要','中文關鍵詞','英文摘要','英文關鍵詞','摘要與三目錄順序','封面不顯示頁碼','前置頁大寫羅馬頁碼','正文從 1 起算','章節目錄頁碼','表目錄頁碼','圖目錄頁碼','各章另頁起','參考文獻與附錄順序','附錄標題','章、節標題階層','圖說在圖下方','跨頁表續表提示','中英文書目分組'];
 export async function structure(doc,styles,start,zip){
@@ -165,8 +190,11 @@ export async function structure(doc,styles,start,zip){
         return v?.getAttribute('relativeFrom')==='paragraph'&&offset&&extent&&y>=0&&height>0&&y+height<=rowHeight;
       });
     }
-    return {title:word(p),where:loc(p),labels,contained,inline:!!inline&&q.localName==='p'&&!!one(pr(q),'keepNext')&&!['0','false','off'].includes(attr(one(pr(q),'keepNext'),'val'))};
+    const floating=!inline&&!diagram.length?floatingFigure(p,number):null;
+    const title=floating?.caption?.labels[0]||word(p);
+    return {title,where:'第 '+number.get(p)+' 段「'+title.slice(0,42)+'」',floating,labels,contained,inlineId:inline?number.get(q):undefined,inline:!!inline&&q.localName==='p'&&!!one(pr(q),'keepNext')&&!['0','false','off'].includes(attr(one(pr(q),'keepNext'),'val'))};
   });
+  if(!nearFig&&out[38].flow.some(f=>f.floating))out[38].value='圖在前，圖說在後';
   if(figs.length&&figs.every(p=>p.nextElementSibling?.localName==='p'&&p.nextElementSibling.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing','inline').length&&one(pr(p),'keepNext')&&!['0','false','off'].includes(attr(one(pr(p),'keepNext'),'val')))){
     out[38].value='圖說在前，圖在後';out[38].verified=true;
   }
@@ -187,6 +215,28 @@ export async function structure(doc,styles,start,zip){
     }));
     if(lines.size===1&&[...lines][0]>=240&&[...lines][0]<=720)out[id].captionLine=[...lines][0];
   }
+  const tableFonts=all(doc,'tbl').filter(t=>t.parentElement.localName==='body').flatMap(t=>all(t,'rFonts'));
+  out[39].tableFonts={};
+  for(const [key,slot] of [['cjk','eastAsia'],['latin','ascii']]){
+    const families=new Set(tableFonts.map(f=>attr(f,slot+'Theme')?null:attr(f,slot)).filter(Boolean));
+    if(families.size===1)out[39].tableFonts[key]=[...families][0];
+  }
+  // Check visible runs, including continued tables and captions. Theme
+  // references can override an otherwise correct explicit font in Word.
+  const check={count:0,cjk:new Set(),latin:new Set()};
+  for(const p of ps.slice(start)){
+    const table=p.parentElement?.localName==='tc';
+    if(!table&&!/^(?:[圖表]\d+[-.‐‑–—－]\d+|\(續下頁\))/.test(text(p)))continue;
+    for(const r of all(p,'r')){
+      if(!one(r,'t')?.textContent.trim())continue;
+      const f=one(one(r,'rPr'),'rFonts');
+      check.count++;
+      for(const slot of ['eastAsia','ascii','hAnsi']){
+        check[slot==='eastAsia'?'cjk':'latin'].add(attr(f,slot+'Theme')?'佈景字型':attr(f,slot)||'繼承樣式');
+      }
+    }
+  }
+  out[39].fontCheck={count:check.count,cjk:[...check.cjk],latin:[...check.latin]};
   out[39].tables=all(doc,'tbl').filter(t=>t.parentElement.localName==='body').map((t,i)=>{
     const rows=Array.from(t.children).filter(e=>e.localName==='tr');
     let prev=t.previousElementSibling;
