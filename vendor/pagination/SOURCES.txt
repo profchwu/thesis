@@ -8,3 +8,5 @@ LibreOffice 原始碼：https://github.com/LibreOffice/core
 Noto Serif TC：https://github.com/google/fonts/tree/main/ofl/notoseriftc
 Tinos：https://github.com/google/fonts/tree/main/ofl/tinos
 字型授權請參閱 Noto-OFL.txt 和 Tinos-OFL.txt。這兩套字型僅用於瀏覽器內部量測。
+
+本站修改（2026-12-25）：soffice.js 的 Emscripten pthread 預啟動數量由 4 增至 6，避免同步載入大型文件時臨時建立工作執行緒。

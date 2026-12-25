@@ -1,5 +1,26 @@
 // Keep only versioned, public rendering assets in this cache.
 const cacheName='thesis-pagination-assets-v1';
+// The main converter and each pthread request the same runtime. Share a
+// single buffered fetch during startup, without persisting versioned JS.
+let startupScript;
+async function runtimeScript(req){
+  if(!startupScript){
+    const pending=fetch(req).then(async res=>{
+      if(!res.ok)throw Error('分頁程式載入失敗 HTTP '+res.status);
+      const headers=new Headers(res.headers);
+      headers.delete('Content-Encoding');
+      headers.delete('Content-Length');
+      headers.set('Cross-Origin-Opener-Policy','same-origin');
+      headers.set('Cross-Origin-Embedder-Policy','require-corp');
+      return {body:await res.arrayBuffer(),headers};
+    });
+    startupScript=pending;
+    const release=()=>{if(startupScript===pending)startupScript=null;};
+    pending.then(()=>setTimeout(release,30000),release);
+  }
+  const {body,headers}=await startupScript;
+  return new Response(body,{headers});
+}
 async function asset(url){
   let cache;
   try{
@@ -19,6 +40,10 @@ self.addEventListener('fetch',event=>{
   const req=event.request,u=new URL(req.url);
   if(req.method!=='GET'||u.origin!==self.location.origin)return;
   const runtime=new URL('vendor/pagination/',self.registration.scope);
+  if(u.href===runtime.href+'soffice.js'&&!req.headers.has('Range')){
+    event.respondWith(runtimeScript(req));
+    return;
+  }
   if([runtime.pathname+'soffice.wasm',runtime.pathname+'soffice.data'].includes(u.pathname)){
     event.respondWith((async()=>{
       const compressed=await asset(u.href+'.gz');
