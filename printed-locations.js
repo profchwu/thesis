@@ -114,22 +114,25 @@ export function auditTables(profile,pages,firstBody,entries,destinations){
     }
     const id=(t.title||'').match(/^表\s*\d+\s*[-‐‑－.]\s*\d+/)?.[0];
     let ok=true;
-    const checkBoundary=(k,title)=>{
+    const checkBoundary=(k,title,typo=false)=>{
       const tail=body[k]?.lines.slice(-6).some(l=>norm(l.text).includes('續下頁'));
       const opening=norm(body[k+1]?.lines.slice(0,6).map(l=>l.text).join(''));
       const head=opening.includes('(續)')&&(!title||opening.includes(norm(title)));
-      if(!tail||!head){
+      if(typo&&tail&&opening.includes('(績)')&&(!title||opening.includes(norm(title)))){
+        ok=false;missing.push(loc(t,k,k+1)+'原稿標為「(績)」，範例為「(續)」，依原文保留');
+      }else if(!tail||!head){
         ok=false;missing.push(loc(t,k,k+1)+'缺'+[!tail?'「續下頁」':'',!head?'續表標題':''].filter(Boolean).join('及'));
       }else checked.push(loc(t,k,k+1));
     };
     for(let k=a;k<b;k++)checkBoundary(k,id);
     const nextTable=tables[i+1];
     if(t.continues||nextTable?.continuation){
-      checkBoundary(b,id);
+      const typo=/\(績\)$/.test(norm(nextTable?.title||''));
+      checkBoundary(b,id,typo);
       const nextPoint=destinations?.tables[nextTable?.number];
       const headPage=nextPoint&&Object.keys(nextPoint.S).length?Math.min(...Object.values(nextPoint.S))-firstBody:-1;
       const sameHead=nextTable&&JSON.stringify(nextTable.rows.slice(0,t.headerCount))===JSON.stringify(t.rows.slice(0,t.headerCount));
-      if(!nextTable?.continuation||headPage!==b+1||!sameHead){
+      if((!nextTable?.continuation&&!typo)||headPage!==b+1||!sameHead){
         ok=false;missing.push(loc(t,b,b+1)+'續表首列或重複表頭未對上');
       }
     }

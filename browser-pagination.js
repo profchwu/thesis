@@ -306,9 +306,9 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
       const sect=first(first(block,'pPr')||block,'sectPr');
       if(!sect)continue;
       const tables=section.filter(b=>b.localName==='tbl');
-      const isolated=section.every(b=>b.localName==='tbl'||!key(text(b))||/^(表\d|資料來源|[*＊]|註)/.test(key(text(b))));
+      const isolated=section.every(b=>b.localName==='tbl'||!key(text(b))||/^(表\d|資料來源|[*＊]|註|\(續下頁\))/.test(key(text(b))));
       section=[];
-      if(!isolated||tables.length!==1)continue;
+      if(!isolated||!tables.length||tables.length>1&&!tables.every(t=>nodes(first(t,'tblGrid')||t,'gridCol').length>=14))continue;
       const size=first(sect,'pgSz'),margin=first(sect,'pgMar');
       const w=Number(get(size,'w')),h=Number(get(size,'h'));
       const width=nodes(first(tables[0],'tblGrid')||tables[0],'gridCol').reduce((sum,col)=>sum+Number(get(col,'w')),0);
@@ -318,13 +318,53 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
         for(const height of nodes(tables[0],'trHeight')){
           if(get(height,'hRule')!=='exact')height.remove();
         }
+        for(const matrix of tables){
+          const cols=nodes(first(matrix,'tblGrid')||matrix,'gridCol');
+          if(cols.length<14)continue;
+          const mp=first(matrix,'tblPr');
+          if(!mp||first(mp,'tblCellMar'))continue;
+          // Negative indents can paint the header across adjacent columns.
+          // Let Word wrap the label inside its own cell at the required size.
+          for(const row of nodes(matrix,'tr').slice(0,2)){
+            for(const p of nodes(row,'p')){
+              const ind=nodes(p,'ind')[0];
+              if(!ind)continue;
+              for(const k of ['left','right','leftChars','rightChars']){
+                if(Number(get(ind,k))<0)put(ind,k,0);
+              }
+            }
+          }
+          const margins=make(doc,'tblCellMar');
+          for(const side of ['left','right']){
+            const margin=make(doc,side);put(margin,'type','dxa');put(margin,'w','12');margins.append(margin);
+          }
+          mp.insertBefore(margins,first(mp,'tblLook')||null);
+          // Reserve sufficient width for the text labels in the first two
+          // columns of a square correlation matrix without shrinking numbers.
+          const w=cols.map(c=>Number(get(c,'w')));
+          if(w[1]>w[2]*2&&w.slice(2).every(n=>n===w[2])&&w[2]>=790){
+            const narrow=Math.floor((width-770-1980)/(cols.length-2));
+            if(narrow<780)continue;
+            const widths=[770,width-770-narrow*(cols.length-2),...w.slice(2).map(()=>narrow)];
+            cols.forEach((c,j)=>put(c,'w',widths[j]));
+            for(const row of nodes(matrix,'tr')){
+              let start=0;
+              for(const cell of Array.from(row.children).filter(n=>n.localName==='tc')){
+                const cp=first(cell,'tcPr'),span=Number(get(first(cp,'gridSpan'),'val')||1);
+                const cw=first(cp,'tcW');
+                if(cw&&get(cw,'type')==='dxa')put(cw,'w',widths.slice(start,start+span).reduce((a,b)=>a+b,0));
+                start+=span;
+              }
+            }
+          }
+        }
         // Keep numeric columns legible within an existing fixed line box.
         for(const run of nodes(tables[0],'r')){
           const pr=first(run,'rPr');
           if(!pr||first(pr,'sz')||!first(run,'t'))continue;
           const size=make(doc,'sz');put(size,'val','20');pr.append(size);
         }
-        changes.push('獨立寬表轉橫式，未指定字級的表格文字設為 10 點：'+key(text(tables[0].previousElementSibling)).slice(0,42));
+        changes.push('獨立寬表轉橫式，保留已指定的表格字級：'+key(text(tables[0].previousElementSibling)).slice(0,42));
         put(size,'w',h);put(size,'h',w);put(size,'orient','landscape');
       }
     }
@@ -358,11 +398,13 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
       let next=notice.nextElementSibling;
       while(next?.localName==='p'&&!key(text(next)))next=next.nextElementSibling;
       if(!next||tableNumber(next)!==id)continue;
-      if(/\(績\)/.test(key(text(next))))changes.push(id+' 更正續表標記');
-      for(const t of nodes(next,'t'))t.textContent=t.textContent.replace(/([（(])績([)）])/g,'$1續$2');
       if(next===notice.nextElementSibling&&!nodes(notice,'sectPr').length&&!nodes(notice,'br').length)pageBreak(next);
       const following=next.nextElementSibling;
-      if(following?.localName!=='tbl'||nodes(table,'tr').length<15)continue;
+      if(following?.localName!=='tbl')continue;
+      const prior=caption.previousElementSibling;
+      if(!/\(續\)$/.test(key(text(caption)))&&prior?.localName==='p'&&key(text(prior))&&
+        !nodes(prior,'sectPr').length&&!nodes(prior,'br').length&&nodes(table,'tr').length>=10)pageBreak(caption);
+      if(nodes(table,'tr').length<15)continue;
       // Keep a multi-row heading with its first data row on the same page.
       const rows=nodes(table,'tr');
       if(nodes(rows[0],'gridSpan').length){
@@ -372,6 +414,18 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
           if(!keep){keep=make(doc,'keepNext');pr.insertBefore(keep,first(pr,'pStyle')?.nextSibling||pr.firstChild);}
           put(keep,'val','1');
         }
+      }
+    }
+    // Avoid an isolated manual break flowing onto an empty page before
+    // a section heading. A break on the heading has the same intent.
+    for(const p of body){
+      if(p.localName!=='p'||!/^第.{1,4}節/.test(key(text(p))))continue;
+      const q=p.previousElementSibling;
+      if(q?.localName!=='p'||key(text(q))||nodes(q,'sectPr').length||nodes(q,'drawing').length)continue;
+      const breaks=nodes(q,'br').filter(b=>get(b,'type')==='page');
+      if(breaks.length===1){
+        breaks[0].remove();pageBreak(p);
+        if(!Array.from(q.querySelectorAll('*')).some(n=>n.namespaceURI!==W||/^(?:bookmark|comment|fld|instr|del|ins$|pict|object|sym|footnote|endnote|tab$)/.test(n.localName)))q.remove();
       }
     }
     const lastSection=body.findLast(p=>p.localName==='p'&&/^第.{1,4}節/.test(key(text(p))));

@@ -131,9 +131,9 @@ export function repairNativeRows(doc,profile){
     const previous=prior.get(current.group);
     prior.set(current.group,{...current,target,title:row.title});
     if(!previous||all(p,'fldChar').map(n=>get(n,'fldCharType')).join()!=='begin,separate,end')continue;
-    if(isTable&&previous.index===current.index&&norm(previous.title)===norm(row.title)&&
+    if(isTable&&previous.index===current.index&&previous.title===row.title&&
         norm(label(target))===norm(row.title)+'(續)'&&!all(p,'bookmarkStart').length){
-      p.remove();changes.push('合併重複的續表目錄項目 '+row.title);continue;
+      p.remove();changes.push('合併重複的自動續表目錄欄位 '+row.title);continue;
     }
     if(current.index!==previous.index+2||all(p,'bookmarkStart').length||all(p,'hyperlink').length)continue;
     const span=paragraphs.slice(positions.get(previous.target)+1,positions.get(target));
@@ -165,7 +165,7 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
   const ps=all(doc,'p').filter(p=>tag(p.parentElement,'body'));
   const anchors=new Set(all(doc,'bookmarkStart').map(n=>get(n,'name')));
   let nextId=all(doc,'bookmarkStart').reduce((max,n)=>Math.max(max,Number(get(n,'id'))||0),0)+1;
-  const summary=[];
+  const summary=[],updates=[];
   for(const [id,group] of [[31,'M'],[32,'T'],[33,'F']]){
     const proof=evidence[id],row=rows[id-1];
     if(!row.selected||row.expected!=='目錄與對應頁碼'||!proof?.pass)continue;
@@ -196,17 +196,14 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
     }
     if(!valid)throw Error('第 '+id+' 項：目錄條目與正文標題無法逐筆對應，請確認使用同一份稿件的分頁 PDF。');
     for(const [i,e] of entries.entries()){
-      const target=targets[i],ref=proof.entries[i],original=e.title;
+      const target=targets[i],ref=proof.entries[i];
+      updates.push({position:ps.indexOf(e.p),title:e.textNodes.map(t=>t.textContent).join(''),before:e.nums.map(n=>n.textContent).join(''),page:ref.page});
       if(ref.bookmark){
         // Preserve the author's field, link and display title, including
         // custom TOC styles and captions anchored inside drawings.
         e.nums.forEach((n,j)=>{n.textContent=j?'':ref.page;});
         continue;
       }
-      // Word-generated chapter numbers can live in the numbering definitions.
-      const prefix=original.match(/^\s*第\s*[一二三四五六七八九十壹貳參肆伍\d]+\s*章\s*/);
-      const display=prefix&&!/^第.*章/.test(norm(ref.title))?prefix[0]+ref.title:ref.title;
-      e.textNodes.forEach((n,j)=>{n.textContent=j?'':display;});
       e.nums.forEach((n,j)=>{n.textContent=j?'':ref.page;});
       let name='ThesisPage'+nextId;while(anchors.has(name))name+='x';anchors.add(name);
       const make=kind=>doc.createElementNS(W,'w:'+kind),start=make('bookmarkStart'),end=make('bookmarkEnd');
@@ -218,7 +215,7 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
     }
     summary.push(entries.length);
   }
-  if(!summary.length)return {blob,summary};
+  if(!summary.length)return {blob,summary,updates};
   zip.file('word/document.xml',new XMLSerializer().serializeToString(doc));
-  return {blob:await zip.generateAsync({type:'blob',mimeType:blob.type,compression:'DEFLATE'}),summary};
+  return {blob:await zip.generateAsync({type:'blob',mimeType:blob.type,compression:'DEFLATE'}),summary,updates};
 }

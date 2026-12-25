@@ -1,3 +1,4 @@
+import {typography} from './typography.js';
 import {embedLinkedCharts} from './chart-data.js';
 import {prepareTables} from './continuation.js';
 import {structure,applyStructure} from './structure.js';
@@ -115,12 +116,70 @@ if(settings.repairIndexes && semanticStart>0){
   const count=linkIndexPages(doc,profile);
   if(count)changes.push('已將 '+count+' 筆目錄頁碼連至正文書籤。');
 }
+if(settings.typography){
+  if(profile?.[29]?.value==='upperRoman')await fillRomanFooters(doc,zip,changes);
+  if(profile?.[39]?.value&&!settings.tableCuts)splitWideMatrices(doc,{ensure,set,changes,warnings,locations});
+  if(profile?.[39]?.value)fillNotices(doc,changes);
+  const checked=typography(doc,bodyIndex(doc,styles),settings,{ensure,set});
+  changes.push('依範例分別套用前置頁、各層標題、正文、圖說與表格格式，共 '+checked.total+' 個文字段落。');
+}
 if(settings.documentFonts&&(settings.cjk||settings.latin)){
   const changed=await visitFontParts(zip,doc,settings,true);
   changes.push('全文字型（含前置頁、圖表、文字方塊、頁碼與清單編號）：'+[settings.cjk,settings.latin].filter(Boolean).join('、')+'。修正 '+changed+' 處。');
 }
 zip.file('word/document.xml',xml(doc));
-warnings.push(`文字格式處理範圍：第 ${start+1} 個段落起的 ${eligible} 個一般段落；另有 ${skipped} 個特殊段落不套用一般正文行距和字級。`);if(start>0)warnings.push('頁面設定以「節」為單位；正文起點與前置頁若屬同一節，該節全部頁面會一併套用。');if(elements(doc,'ins').length||elements(doc,'del').length)warnings.push('文件含追蹤修訂，已保留；建議在 Word 確認修訂狀態。');warnings.push('字型須在開啟檔案的電腦上安裝，否則 Word 可能代換字型。橫向跨頁、圖表寬度及特殊章節請另行確認。');if(preview)return{changes,warnings,locations};const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE',compressionOptions:{level:6}});return{blob,changes,warnings,locations};}
+if(!settings.typography)warnings.push(`文字格式處理範圍：第 ${start+1} 個段落起的 ${eligible} 個一般段落；另有 ${skipped} 個特殊段落不套用一般正文行距和字級。`);if(start>0)warnings.push('頁面設定以「節」為單位；正文起點與前置頁若屬同一節，該節全部頁面會一併套用。');if(elements(doc,'ins').length||elements(doc,'del').length)warnings.push('文件含追蹤修訂，已保留；建議在 Word 確認修訂狀態。');warnings.push('字型須在開啟檔案的電腦上安裝，否則 Word 可能代換字型。橫向跨頁、圖表寬度及特殊章節請另行確認。');if(preview)return{changes,warnings,locations};const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE',compressionOptions:{level:6}});return{blob,changes,warnings,locations};}
+function fillNotices(doc,changes){
+  const key=p=>p?.localName==='p'?elements(p,'t').map(t=>t.textContent).join('').normalize('NFKC').replace(/\s/g,''):'';
+  for(const table of elements(doc,'tbl')){
+    if(table.parentElement.localName!=='body')continue;
+    const notice=table.nextElementSibling,id=key(table.previousElementSibling).match(/^表\d+[-.‐‑–—]\d+/)?.[0];
+    if(!id||notice?.localName!=='p'||Array.from(notice.children).some(n=>n.localName!=='pPr'&&n.localName!=='r')||
+       elements(notice,'r').some(r=>Array.from(r.children).some(n=>n.localName!=='rPr'))||elements(notice,'sectPr').length)continue;
+    const next=key(notice.nextElementSibling);
+    if(next.match(/^表\d+[-.‐‑–—]\d+/)?.[0]!==id||!next.endsWith('(續)'))continue;
+    const run=doc.createElementNS(W,'w:r');
+    ensure(run,'t').textContent='(續下頁)';notice.append(run);
+    changes.push(id+' 補入續下頁提示');
+  }
+}
+async function fillRomanFooters(doc,zip,changes){
+  const rel=zip.file('word/_rels/document.xml.rels');
+  if(!rel)return;
+  const paths=new Map(Array.from(parse(await rel.async('string')).documentElement.children).map(r=>[r.getAttribute('Id'),r.getAttribute('Target')]));
+  for(const sect of elements(doc,'sectPr')){
+    if(attr(child(sect,'pgNumType'),'fmt')!=='upperRoman')continue;
+    const list=[];
+    for(const ref of elements(sect,'footerReference')){
+      const path=paths.get(ref.getAttributeNS(R,'id'));
+      if(!path||!/^footer\d+\.xml$/.test(path))continue;
+      const f=parse(await zip.file('word/'+path).async('string'));
+      const code=elements(f,'instrText').map(t=>t.textContent).join('').trim();
+      const value=elements(f,'t').map(t=>t.textContent).join('').trim();
+      if(elements(f,'drawing').length||elements(f,'pict').length)continue;
+      list.push({ref,empty:!value&&!code&&!elements(f,'fldSimple').length,page:/^PAGE(?:\s|$)/i.test(code)&&/^[IVXLCDM0-9]*$/i.test(value)});
+    }
+    const source=list.find(x=>x.page);
+    if(source)for(const x of list.filter(x=>x.empty)){
+      x.ref.setAttributeNS(R,'r:id',source.ref.getAttributeNS(R,'id'));
+      changes.push('前置頁空白頁尾沿用同節的 PAGE 頁碼欄位。');
+    }
+  }
+}
+function splitWideMatrices(doc,api){
+  const tables=elements(doc,'tbl').filter(t=>t.parentElement.localName==='body');
+  for(const t of tables.reverse()){
+    const grid=child(t,'tblGrid'),caption=t.previousElementSibling;
+    if(!grid||!caption||elements(grid,'gridCol').length<14)continue;
+    const title=elements(caption,'t').map(x=>x.textContent).join('').replace(/\s/g,'');
+    const id=title.match(/^表(\d+)[-.－](\d+)/);
+    const rows=Array.from(t.children).filter(r=>r.localName==='tr');
+    if(!id||rows.length<14||/[（(]續/.test(title)||!elements(rows[0],'gridSpan').length)continue;
+    const safe=rows.map((r,j)=>j>=4&&j<rows.length-2&&!elements(r,'vMerge').some(n=>attr(n,'val')!=='restart')?j:0).filter(Boolean);
+    const cut=safe.sort((a,b)=>Math.abs(a-rows.length/2)-Math.abs(b-rows.length/2))[0];
+    if(cut)prepareTables(doc,'表'+id[1]+'-'+id[2]+'：'+(cut+1)+'/2',{...api,onlyPlanned:true});
+  }
+}
 export function applyMeasuredCuts(doc,request){
   const changes=[];
   prepareTables(doc,request,{ensure,set,changes,warnings:[],locations:[],onlyPlanned:true});
@@ -187,9 +246,20 @@ async function visitFontParts(zip,doc,fonts,write){
 }
 
 export async function auditDocumentFonts(blob,settings,rows){
-  if(!settings.documentFonts||!(settings.cjk||settings.latin))return;
+  const fonts=settings.documentFonts&&(settings.cjk||settings.latin);
+  if(!fonts&&!settings.typography)return;
   const zip=await openDocx(await blob.arrayBuffer());
   const doc=parse(await zip.file('word/document.xml').async('string'));
+  let checked;
+  if(settings.typography){
+    const styles=zip.file('word/styles.xml')?parse(await zip.file('word/styles.xml').async('string')):null;
+    checked=typography(doc,bodyIndex(doc,styles),settings);
+    if(checked.bad.length){
+      const issue=checked.bad[0];
+      throw Error('排版複核未通過：第 '+issue.paragraph+' 段（'+issue.name+'）'+issue.problems.join('、')+'，已停止下載。');
+    }
+  }
+  if(!fonts)return checked;
   const expected={cjk:rows[9].expected,latin:rows[10].expected};
   const stats=await visitFontParts(zip,doc,expected,false);
   for(const [key,id] of [['cjk',10],['latin',11]]){
@@ -200,4 +270,5 @@ export async function auditDocumentFonts(blob,settings,rows){
     row.actual=check.bad?check.bad+' 處設定不符':check.total?row.expected:'無法讀取';
     row.status=check.bad?'不符':check.total?'符合':'待人工確認';
   }
+  return checked;
 }

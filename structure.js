@@ -309,25 +309,11 @@ export async function applyStructure(doc,styles,start,zip,profile,api) {
         if(pic(run))continue;
         const pr=ensure(run,'rPr');
         for(const key of ['sz','szCs'])changed=set(ensure(pr,key),'val',size*2)||changed;
-        if(rule.center){
-          for(const tag of [one(pr,'fitText'),one(run,'tab')].filter(Boolean)){tag.remove();changed=true;}
-        }
+        if(rule.center&&one(pr,'fitText')){one(pr,'fitText').remove();changed=true;}
       }
       if(rule.center)changed=set(ensure(ensure(p,'pPr'),'jc'),'val','center')||changed;
       if(changed)change(p,'封面'+({19:'題名',20:'作者與指導教授',21:'日期'})[id]+' '+size+' pt');
     }
-  }
-  const degree=s.coverRows[2];
-  if(degree&&/^[碩博]士論文$/.test(selected(18))&&compact(word(degree))===selected(18)+'初稿'){
-    const chars=all(degree,'t');let suffix=2;
-    for(const t of chars.reverse()){
-      if(!suffix)break;
-      t.textContent=t.textContent.replace(/\s+$/,'');
-      while(suffix&&t.textContent.endsWith('初稿'[suffix-1])){
-        t.textContent=t.textContent.slice(0,-1).trimEnd();suffix--;
-      }
-    }
-    change(degree,'套用範例正式學位名稱');
   }
   const targets=new Map([...s.ch.map(p=>[p,1]),...s.sub.map(p=>[p,2])]);
   if(selected(37)==='1 / 2'){
@@ -396,23 +382,6 @@ export async function applyStructure(doc,styles,start,zip,profile,api) {
     if(id===29)set(pg,'fmt',selected(id));
     else{const [fmt,n]=selected(id).split('/');set(pg,'fmt',fmt);if(/^\d+$/.test(n))set(pg,'start',n);}
     change(p,'套用範例分節頁碼 '+selected(id));
-  }
-  for(const p of s.ps.filter(p=>p.parentElement?.localName==='body')){
-    if(!selected(32)||!/^表\s*\d+[-‐‑–—]/.test(word(p)))continue;
-    for(const hyphen of all(p,'noBreakHyphen')){
-      const prev=hyphen.parentElement.previousElementSibling;
-      if(prev&&word(prev).endsWith('-')){hyphen.remove();locations.push(s.loc(p)+'：移除表號重複連字號');}
-    }
-  }
-  if(selected(31)){
-    for(const p of s.ps.slice(0,start)){
-      const code=all(p,'instrText').find(t=>/\bTOC\s+\\o/.test(t.textContent));
-      if(!code)continue;
-      const before=all(p,'t').filter(t=>Boolean(t.compareDocumentPosition(code)&4));
-      if(before.map(t=>t.textContent).join('')==='中文'&&word(p).startsWith('中文摘要')){
-        before.forEach(t=>t.textContent='');locations.push(s.loc(p)+'：清除目錄欄位外重複的「中文」');
-      }
-    }
   }
   const after=await structure(doc,styles,start,zip);
   for(const [key,rule] of Object.entries(profile)){

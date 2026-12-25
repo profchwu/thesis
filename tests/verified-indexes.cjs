@@ -17,6 +17,6 @@ const assert=require('node:assert/strict');
    evidence[32].entries[0].title='表9-9 不相符';let rejected=false;
    try{await writeVerifiedIndexes(blob,evidence,rows);}catch{rejected=true;}
    return [out.summary,String(el('hyperlink').textContent),el('hyperlink').getAttributeNS(w,'anchor')===el('bookmarkStart').getAttributeNS(w,'name'),rejected];
-  });assert.deepEqual(result,[[1],'表1-1 新標題12',true,true]);
+  });assert.deepEqual(result,[[1],'表1-1 舊標題12',true,true]);
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
