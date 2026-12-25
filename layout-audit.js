@@ -31,6 +31,11 @@ export function assess(source,output,rules,enabled){
       }
     }
     if(id===19&&expected==='中英文'&&selected&&output.structureProfile?.[19]?.absent)return {id,name,expected,actual:output.structureProfile[19].absent,selected,status:'不符',where:location(output,id)};
+    if(id>=19&&id<=21&&selected&&source.structureProfile?.[id]?.points){
+      const want=source.structureProfile[id].points,got=output.structureProfile?.[id]?.points;
+      return {id,name,expected:expected+' '+want+' pt',actual:actual+' '+(got?got+' pt':'字級不一致或未指定'),
+        selected,status:got===want?status:'不符',where:location(output,id)};
+    }
     if(id===22&&selected&&!actual&&output.structureProfile?.[22]?.missing)status='缺件';
     return {id,name,expected,actual,selected,status,where:location(output,id)};
   });

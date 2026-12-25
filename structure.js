@@ -78,6 +78,15 @@ export async function structure(doc,styles,start,zip){
   if(degree&&author&&!chinese&&english)out[19].absent='缺中文題名';
   add(20,author&&advisor?'研究生、指導教授':'',[author,advisor],'封面作者欄');
   const date=find(cover,/中華民國\d+年\d+月/);add(21,date?'民國年月':'',date,'封面下方');
+  const authors=[author,advisor].filter(Boolean);
+  if(advisor&&date)for(const p of cover.slice(cover.indexOf(advisor)+1,cover.indexOf(date))){
+    if(/(?:博士|教授|Ph\.?D\.?)$/i.test(text(p)))authors.push(p);
+  }
+  const coverDetails=[[19,titles],[20,authors],[21,date?[date]:[]]];
+  for(const [id,group] of coverDetails){
+    const sizes=new Set(group.flatMap(p=>all(p,'r').filter(r=>word(r)).map(r=>Number(attr(one(one(r,'rPr'),'sz'),'val'))/2)));
+    if(sizes.size===1&&[...sizes][0]>0)out[id].points=[...sizes][0];
+  }
   const approval=find(front,/審定書|考試審核表/);
   add(22,approval?'考試審定書':'',approval,'封面後、摘要前；影像頁須核對簽署');
   for(const [id,p,val] of [[23,zh,'摘要'],[24,zkey,'關鍵詞'],[25,en,'ABSTRACT'],[26,ekey,'Keywords']])add(id,p?val:'',p,id<25?'中文摘要區':'英文摘要區');
@@ -271,7 +280,7 @@ export async function structure(doc,styles,start,zip){
     if(prev?.localName==='p'&&text(prev)&&!one(pr(prev),'sectPr')&&!all(prev,'br').length&&
         !explicitBreak(english)&&!one(one(style,'pPr'),'pageBreakBefore'))out[40].continuousGroups=true;
   }
-  return {out,ps,number,coverRows,body,ch,sub,sec,zh,styleMap,styleName,loc,figs,tabs,dirs};
+  return {out,ps,number,coverRows,coverDetails,body,ch,sub,sec,zh,styleMap,styleName,loc,figs,tabs,dirs};
 }
 export async function applyStructure(doc,styles,start,zip,profile,api) {
   const {changes,warnings,locations,ensure,set}=api;
@@ -291,6 +300,23 @@ export async function applyStructure(doc,styles,start,zip,profile,api) {
       set(ensure(ensure(p,'pPr'),'jc'),'val',justification);change(p,'封面對齊 '+justification);
     }
   });
+  for(const [id,group] of s.coverDetails){
+    const rule=profile[id],size=rule?.points;
+    if(!selected(id)||!(size>=6&&size<=72))continue;
+    for(const p of group){
+      let changed=false;
+      for(const run of all(p,'r')){
+        if(pic(run))continue;
+        const pr=ensure(run,'rPr');
+        for(const key of ['sz','szCs'])changed=set(ensure(pr,key),'val',size*2)||changed;
+        if(rule.center){
+          for(const tag of [one(pr,'fitText'),one(run,'tab')].filter(Boolean)){tag.remove();changed=true;}
+        }
+      }
+      if(rule.center)changed=set(ensure(ensure(p,'pPr'),'jc'),'val','center')||changed;
+      if(changed)change(p,'封面'+({19:'題名',20:'作者與指導教授',21:'日期'})[id]+' '+size+' pt');
+    }
+  }
   const degree=s.coverRows[2];
   if(degree&&/^[碩博]士論文$/.test(selected(18))&&compact(word(degree))===selected(18)+'初稿'){
     const chars=all(degree,'t');let suffix=2;

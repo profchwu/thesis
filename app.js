@@ -48,7 +48,7 @@ if(profile){
 panel.querySelector('ol').replaceChildren(...Object.entries(profile||{}).map(([id,row])=>{const li=document.createElement('li');li.value=Number(id);const label=document.createElement('label'),check=document.createElement('input');
 check.type='checkbox';check.id='enable-structure-'+id;check.checked=enabledStructure.has(Number(id));
 check.addEventListener('change',()=>{if(check.checked)enabledStructure.add(Number(id));else enabledStructure.delete(Number(id));invalidate();});
-label.append(check,document.createTextNode(' '+structureNames[id-14]+'：'+(row.value||'需人工確認')+'。'+row.at));li.append(label);return li;}));
+label.append(check,document.createTextNode(' '+structureNames[id-14]+'：'+(row.value||'需人工確認')+(row.points?' '+row.points+' pt':'')+'。'+row.at));li.append(label);return li;}));
 const container=$('#rules');container.replaceChildren();for(const [key,label,type,options] of defs){const rule=rules[key]??={value:'',enabled:false,evidence:''};const box=document.createElement('div');box.className='rule';const lab=document.createElement('label');lab.className='rule-label';const check=document.createElement('input');check.type='checkbox';check.checked=rule.enabled;check.id=`enable-${key}`;lab.append(check,document.createTextNode(label));const input=document.createElement(type==='select'?'select':'input');input.id=`rule-${key}`;input.setAttribute('aria-label',label);if(type==='select'){input.add(new Option('保留原格式',''));for(const v of options)input.add(new Option(v,v));}else{input.type=type;if(type==='number'){input.min=key==='size'?'6':key==='line'?'0.5':'0';input.max=key==='size'?'72':key==='line'?'4':'10';input.step='0.1';}input.placeholder='未辨識，保留原格式';}input.value=rule.value;const evidence=document.createElement('small');evidence.textContent=rule.evidence||'原文未明確辨識；如要套用，可自行指定。';check.addEventListener('change',()=>{rule.enabled=check.checked;invalidate();});input.addEventListener('input',()=>{rule.value=input.value;rule.enabled=!!input.value;check.checked=rule.enabled;rule.evidence='使用者手動指定';evidence.textContent=rule.evidence;invalidate();});const sourceDetails=document.createElement('details');sourceDetails.className='rule-evidence';const sourceSummary=document.createElement('summary');sourceSummary.textContent='來源';sourceDetails.append(sourceSummary,evidence);box.append(lab,input,sourceDetails);container.append(box);}update();}
 async function loadRules(text,name,samples={}){document.dispatchEvent(new Event('thesis-context-changed')); const {structureProfile:sampleProfile,documentFonts:whole,...layout}=samples;
 let documentFonts=!!whole;
@@ -63,7 +63,10 @@ if(!whole&&text.replace(/\s/g,'').includes('金門大學')){
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
  const preset=await kinmen();
  if(digest===preset.sourceHash){
-   if(!combined[19]?.value)combined[19]=preset.samples.structureProfile[19];
+   for(const id of [19,20,21]){
+     const rule=preset.samples.structureProfile[id];
+     combined[id]={...rule,...(combined[id]?.value?combined[id]:{}),points:rule.points,center:rule.center};
+   }
    documentFonts=preset.samples.documentFonts;
  }
 }
