@@ -9,7 +9,9 @@ function range(pages,from,to){
 }
 export function reportPositions(pages,firstBody,heads,profile,results,destinations){
   const chapterEntries=results[31]?.entries||[],abstractPage=chapterEntries.find(e=>norm(e.title)==='摘要')?.page;
-  const end=pages.length-1,bodyRange=range(pages,firstBody,end);
+  // The last anchor does not establish where desktop Word ends the appendix.
+  // Only a supplied, final PDF establishes the exact last printed page.
+  const bodyRange=destinations?range(pages,firstBody,firstBody)+'起至文末':range(pages,firstBody,pages.length-1);
   const pos={};
   for(let id=1;id<=40;id++){
     if(id<=5||id>=10&&id<=13)pos[id]=bodyRange;
