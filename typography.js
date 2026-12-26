@@ -43,7 +43,7 @@ export function typography(doc,start,settings,api){
     if(i===appendix)return 'appendix';
     if(appendix>=0&&i>appendix)return /^附錄[一二三四五六七八九十0-9]/.test(t)?'appendixLabel':'body';
     if(ref>=0&&i>ref)return /^一、中文/.test(t)?'zhRefs':/^二、英文/.test(t)?'enRefs':'body';
-    if(chapter.test(t)&&t.length<65)return 'chapter';
+    if((i===begin&&/^(緒論|前言|導論|INTRODUCTION)$/i.test(t))||(chapter.test(t)&&t.length<65))return 'chapter';
     if(section.test(t)&&t.length<65)return 'section';
     if(third.test(t)&&t.length<72&&!/[。！？]$/.test(t))return 'subhead';
     if(/^[圖表]\d+[-.‐‑–—]\d+/.test(t)&&t.length<95)return 'caption';

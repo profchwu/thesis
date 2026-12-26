@@ -125,7 +125,7 @@ if(settings.repairIndexes && semanticStart>0){
 }
 if(settings.typography){
   if(profile?.[29]?.value==='upperRoman')await fillRomanFooters(doc,zip,changes);
-  if(profile?.[39]?.value&&!settings.tableCuts)splitWideMatrices(doc,{ensure,set,changes,warnings,locations});
+  if(profile?.[39]?.value&&!settings.tableCuts&&elements(doc,'t').some(n=>n.textContent.includes('續下頁')))splitWideMatrices(doc,{ensure,set,changes,warnings,locations});
   if(profile?.[39]?.value)fillNotices(doc,changes);
   const checked=typography(doc,bodyIndex(doc,styles),settings,{ensure,set});
   changes.push('依範例分別套用前置頁、各層標題、正文、圖說與表格格式，共 '+checked.total+' 個文字段落。');
@@ -187,9 +187,10 @@ function splitWideMatrices(doc,api){
     if(cut)prepareTables(doc,'表'+id[1]+'-'+id[2]+'：'+(cut+1)+'/2',{...api,onlyPlanned:true});
   }
 }
-export function applyMeasuredCuts(doc,request){
+export function applyMeasuredCuts(doc,request,settings,bodyStart){
   const changes=[];
   prepareTables(doc,request,{ensure,set,changes,warnings:[],locations:[],onlyPlanned:true});
+  if(settings?.typography)typography(doc,bodyStart,settings,{ensure,set});
   return changes;
 }
 
@@ -199,6 +200,22 @@ const fontSlots=[['eastAsia','cjk'],['ascii','latin'],['hAnsi','latin']];
 async function visitFontParts(zip,doc,fonts,write){
   let changes=0;
   const stats={cjk:{total:0,bad:0},latin:{total:0,bad:0}};
+  // Word draws chart tick labels using DrawingML, outside w:rFonts.
+  for(const entry of zip.file(/^word\/charts\/chart\d+\.xml$/)){
+    const chart=parse(await entry.async('string')),before=changes;
+    const drawing='http://schemas.openxmlformats.org/drawingml/2006/main';
+    for(const [tag,key] of [['latin','latin'],['ea','cjk']]){
+      if(!fonts[key])continue;
+      for(const font of chart.getElementsByTagNameNS(drawing,tag)){
+        if(!font.closest('valAx,catAx')||font.closest('title'))continue;
+        const check=stats[key];check.total++;
+        if(font.getAttribute('typeface')===fonts[key])continue;
+        if(write){font.setAttribute('typeface',fonts[key]);changes++;}
+        else{check.bad++;check.first||=entry.name+' 座標軸';}
+      }
+    }
+    if(write&&before!==changes)zip.file(entry.name,xml(chart));
+  }
   const parts=['word/document.xml',...Object.keys(zip.files).filter(n=>/^word\/(?:header[^/]*|footer[^/]*|thesisFooter\d+|footnotes|endnotes|numbering)\.xml$/i.test(n))];
   for(const part of parts){
     const root=part==='word/document.xml'?doc:parse(await zip.file(part).async('string'));

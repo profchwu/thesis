@@ -75,7 +75,7 @@ function record(p,position){
   if(tab){
     const nums=all(p,'t').filter(t=>tab.compareDocumentPosition(t)&4);
     const page=nums.map(t=>t.textContent).join('');
-    if(nums.length&&/^(?:\d+|[IVXLCDM]+)$/.test(page)){
+    if(nums.length&&/^\s*(?:\d+|[IVXLCDM]+)\s*$/.test(page)){
       const title=text.slice(0,-page.length);
       return {payload,text,title,page,ref,position};
     }
@@ -170,7 +170,25 @@ export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false)
     marker.node.replaceData(marker.offset,1,'續');
   }
   const report=verifyBody(a,b,updates);
-  for(const name of Object.keys(original.files)){
+  const names=Object.keys(original.files);
+  // Rebuild the expected local chart references from the source caches.
+  // Compare generated spreadsheet parts separately (ZIP timestamps vary).
+  if(names.some(n=>/^word\/charts\/_rels\/.*\.rels$/.test(n))){
+    const {embedLinkedCharts}=await import('./chart-data.js');
+    await embedLinkedCharts(original,[],[]);
+    const existing=new Set(names);
+    for(const name of Object.keys(original.files)){
+      if(existing.has(name)||!/^word\/embeddings\/thesisChartData\d+\.xlsx$/.test(name))continue;
+      if(!result.file(name))fail(name);
+      const [x,y]=await Promise.all([original,result].map(async z=>JSZip.loadAsync(await z.file(name).async('uint8array'))));
+      if(!same(Object.keys(x.files).sort(),Object.keys(y.files).sort()))fail(name);
+      for(const key of Object.keys(x.files)){
+        if(x.files[key].dir)continue;
+        if(!y.file(key)||await x.file(key).async('string')!==await y.file(key).async('string'))fail(name);
+      }
+    }
+  }
+  for(const name of names){
     if(/^word\/(?:media|embeddings)\/.+/i.test(name)&&!original.files[name].dir){
       const part=result.file(name);
       if(!part)fail(name);

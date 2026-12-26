@@ -49,7 +49,7 @@ function matrix(rows) {
     '</w:tblCellMar></w:tblPr><w:tblGrid>'+widths.map(w=>'<w:gridCol w:w="'+w+'"/>').join('')+'</w:tblGrid>'+
     line(['檢核項目','結果','規範與輸出','核對位置'],true,0,'')+records.join('')+'</w:tbl>';
 }
-export async function createLayoutReport({original,source,date,start,changes,settings,warnings,rows,schoolNotes=[]}){
+export async function createLayoutReport({original,source,date,start,changes,settings,warnings,rows,differences=[],schoolNotes=[]}){
   const heading=t=>paragraph(t,{size:23,bold:true,color:'285B49',before:76,after:32,keep:true});
   const scores=rates(rows),attachment=rows.find(r=>r.id===22);
   const body=[
@@ -57,12 +57,13 @@ export async function createLayoutReport({original,source,date,start,changes,set
     paragraph(original+'　｜　'+date),paragraph('格式依據　'+source+'　｜　正文起點　第 '+(start+1)+' 段'),
     paragraph('排版檔案　'+outputNames(original).thesis),
     paragraph('格式辨識　'+scores.recognition+'　　 自動達成　'+scores.automatic+'　　 含人工確認　'+scores.achievement,{size:22,bold:true,color:'20573E',before:65}),
-    paragraph('辨識率涵蓋 40 項；排版達成率分母為 39 項，審定書另列。'),
+    paragraph('辨識率涵蓋 40 項；排版達成率分母為 '+scores.total+' 項，'+scores.separate+'。'),
     paragraph('審定書　'+attachment.status+'　｜　'+attachment.where,{bold:true,color:'843C1A'}),
     heading('逐項檢核'),matrix(rows),
     heading('套用設定與依據'),
     ...settings.map(s=>paragraph(s.label+'　'+s.value+'　｜　'+(s.evidence||'使用者指定'))),
     heading('實際修改'),...(changes.length?changes:['選取的設定與原檔一致。']).map(t=>paragraph(t)),
+    ...(differences.length?[heading('原稿題名差異　'+differences.length+' 筆（正文不含自動編號，未改寫）'),...differences.map(t=>paragraph(t))]:[]),
     heading('送審前確認'),...[...schoolNotes,...warnings.filter(s=>!s.startsWith('〔'))].map(t=>paragraph(t))
   ].join('');
   const zip = new JSZip();

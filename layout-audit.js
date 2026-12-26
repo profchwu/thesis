@@ -36,13 +36,17 @@ export function assess(source,output,rules,enabled){
       return {id,name,expected:expected+' '+want+' pt',actual:actual+' '+(got?got+' pt':'字級不一致或未指定'),
         selected,status:got===want?status:'不符',where:location(output,id)};
     }
+    if(id===18&&selected&&expected&&actual===expected+'初稿')
+      return {id,name,expected,actual,selected,status:'原稿保留',where:location(output,id),draft:true};
     if(id===22&&selected&&!actual&&output.structureProfile?.[22]?.missing)status='缺件';
     return {id,name,expected,actual,selected,status,where:location(output,id)};
   });
 }
 export function rates(rows){
   const count=rows.filter(r=>r.expected).length;
+  const draft=rows.some(r=>r.id===18&&r.draft),total=draft?38:39;
+  const separate=draft?'審定書及封面「初稿」另列':'審定書另列';
   const passed=rows.filter(r=>r.id!==22&&['符合','人工確認符合'].includes(r.status)).length;
   const automatic=rows.filter(r=>r.id!==22&&r.status==='符合').length;
-  return {automatic:automatic+'/39（'+(100*automatic/39).toFixed(1)+'%）',recognition:count+'/40（'+(count*2.5)+'%）',achievement:passed+'/39（'+(100*passed/39).toFixed(1)+'%）'};
+  return {total,separate,automatic:automatic+'/'+total+'（'+(100*automatic/total).toFixed(1)+'%）',recognition:count+'/40（'+(count*2.5)+'%）',achievement:passed+'/'+total+'（'+(100*passed/total).toFixed(1)+'%）'};
 }

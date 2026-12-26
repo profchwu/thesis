@@ -118,7 +118,7 @@ if(selected.repairIndexes && [31,32,33].some(id=>selected.structureProfile?.[id]
     currentProgress?.step(3,'計算分頁',message);
     status(message);
   };
-  const paginated=await paginateWord(result.blob,before.start,onProgress,selected.structureProfile?.[39]?.value==='續下頁／（續）',selected.structureProfile);
+  const paginated=await paginateWord(result.blob,before.start,onProgress,selected.structureProfile?.[39]?.value==='續下頁／（續）',selected.structureProfile,selected);
   result.blob=paginated.word;automaticProof=paginated.proof;
   if(paginated.changes)changes.push(...paginated.changes);
   if(paginated.fittedCount)changes.push('收回短末頁：'+paginated.fittedCount+' 個正文段落的字距收緊 0.25 點；字級與行距沿用選取的設定。');
@@ -163,7 +163,7 @@ $('#confirm-format').addEventListener('click',async()=>{
 $('#back-to-rules').addEventListener('click',()=>{invalidate();$('#rules-panel').scrollIntoView({behavior:'smooth'});status('調整設定後，請重新列出預計修改項目。');});
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 $('#download').addEventListener('click',()=>{if(output)download(output,outputNames(thesis.name).thesis);});function drawAudit(rows){
- const score=()=>{const r=rates(rows);$('#audit-score').textContent='格式辨識率 '+r.recognition+'　自動排版達成率 '+r.automatic+'　含人工確認 '+r.achievement+'（審定書另列）';};score();
+ const score=()=>{const r=rates(rows);$('#audit-score').textContent='格式辨識率 '+r.recognition+'　自動排版達成率 '+r.automatic+'　含人工確認 '+r.achievement+'（'+r.separate+'）';};score();
  const items=$('#audit-items');items.replaceChildren();
  for(const row of rows.filter(r=>['待人工確認','缺件'].includes(r.status))){
    const label=document.createElement('label'),select=document.createElement('select'),initial=row.status;
@@ -194,6 +194,8 @@ async function applyPageProof(file,data,run,measurement=false){
    data.changes=[...data.originalChanges];
    await verifyFinal(fixed.blob,data,fixed.updates);
    if(reportData!==data||run!==proofRun)return;
+   data.differences=fixed.differences;
+   if(fixed.differences.length)data.changes.push('保留 '+fixed.differences.length+' 筆目錄與正文題名差異，詳見報告（正文不含自動編號）。');
    output=fixed.blob;
    if(fixed.summary.length)data.changes.push('依「'+file.name+'」的實際分頁，在瀏覽器更新 '+fixed.summary.reduce((a,b)=>a+b,0)+' 筆目錄頁碼與內部連結。');
    for(const [key,result] of Object.entries(evidence)){

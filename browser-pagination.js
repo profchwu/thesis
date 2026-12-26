@@ -95,7 +95,9 @@ async function calibrateTextMeasurement(doc,bodyStart,includeReferences,tracked,
           const afterTables=lastTable&&(lastTable.compareDocumentPosition(p)&4);
           const tracking=make(doc,'spacing');
           const adjustment=afterTables?'-8':'-9';
-          put(tracking,'val',manualFlow?adjustment:'-12');
+          const tail=p.nextElementSibling;
+          const chapterEnd=tail?.localName==='p'&&/^第.{1,4}章/.test(key(text(tail)));
+          put(tracking,'val',manualFlow?adjustment:chapterEnd?'-22':'-12');
           pr.append(tracking);
         }
       }
@@ -284,7 +286,55 @@ async function loadPaginationAssets(progress){
   const assets=await Promise.all(files.map(prepare));
   return assets.filter(Boolean);
 }
-export async function paginateWord(blob,bodyStart,progress,checkContinuation=false,profile={}){
+
+// Leave a line of tolerance at a forced boundary. Kai and the browser
+// fallback disagree on line wrapping near the bottom of dense table pages.
+async function balanceBoundaries(doc,layout,proof,illustrated){
+  const ids=new Map(nodes(doc,'p').map((p,i)=>[p,i+1]));
+  const pages=new Map();
+  for(const p of nodes(doc,'body')[0].children){
+    if(p.localName!=='p')continue;
+    const n=layout.paragraphs[ids.get(p)];
+    if(!Number.isInteger(n))continue;
+    if(!pages.has(n))pages.set(n,[]);
+    pages.get(n).push(p);
+  }
+  const pdfjs=await import('./vendor/pdf.mjs');
+  const pdf=await pdfjs.getDocument({data:new Uint8Array(await proof.arrayBuffer()),isEvalSupported:false}).promise;
+  let changed=false;
+  try{
+    for(const [n,group] of pages){
+      const last=group.at(-1),id=ids.get(last),next=last.nextElementSibling;
+      if(next?.localName!=='p'||get(first(first(next,'pPr')||next,'pageBreakBefore'),'val')!=='1'||text(last).length<40)continue;
+      if(layout.ends[id]===n+1&&layout.short.has(n+1)&&/^第.{1,4}章/.test(key(text(next)))&&!pages.has(n+1)){
+        const h=group.findLastIndex(p=>/^第.{1,4}節/.test(key(text(p))));
+        if(h>0&&group[h].previousElementSibling?.previousElementSibling?.localName==='tbl'){
+          for(const p of group.slice(h+1))if(text(p).length>=35)illustrated.add(p);
+          changed=true;
+        }
+      }
+      if(layout.ends[id]!==n||!group.some(p=>p.nextElementSibling?.localName==='tbl')||
+          get(first(first(group[0],'pPr')||group[0],'pageBreakBefore'),'val')!=='1')continue;
+      const page=await pdf.getPage(n+1);
+      const bottom=Math.min(...(await page.getTextContent()).items.filter(t=>t.str.trim()&&t.transform[5]>58).map(t=>t.transform[5]));
+      if(bottom>80)continue;
+      for(const p of group){
+        if(text(p).length<40||nodes(p,'drawing').length||nodes(p,'instrText').length||/^[圖表]\d|^第.{1,4}[節章]/.test(key(text(p))))continue;
+        const fonts=nodes(p,'rFonts').map(f=>get(f,'eastAsia')).filter(Boolean);
+        if(!fonts.length||!fonts.every(f=>/^(標楷體|DFKai-SB)$/i.test(f)))continue;
+        for(const run of nodes(p,'r')){
+          const pr=first(run,'rPr');
+          if(!pr||first(pr,'spacing')||!nodes(run,'t').length)continue;
+          const s=make(doc,'spacing');put(s,'val',text(p).length>400?'-16':'-10');
+          pr.insertBefore(s,Array.from(pr.children).find(e=>/^(w|kern|position|sz|szCs|highlight|u|lang|vertAlign)$/.test(e.localName))||null);
+          changed=true;
+        }
+      }
+    }
+  }finally{await pdf.destroy();}
+  return changed;
+}
+export async function paginateWord(blob,bodyStart,progress,checkContinuation=false,profile={},settings){
   if(!globalThis.crossOriginIsolated)throw Error('瀏覽器尚未啟用分頁引擎。請重新載入本頁後重試。');
   const fonts=await loadPaginationAssets(progress);
   const bytes=new Uint8Array(await blob.arrayBuffer()),zip=await JSZip.loadAsync(bytes);
@@ -601,10 +651,16 @@ export async function paginateWord(blob,bodyStart,progress,checkContinuation=fal
     const cuts=measuredCuts(doc,layout.tables);
     if(cuts){
       const {applyMeasuredCuts}=await import('./engine.js');
-      applyMeasuredCuts(doc,cuts);
+      applyMeasuredCuts(doc,cuts,settings,bodyStart);
       zip.file('word/document.xml',serialize(doc));finalBytes=await zipBytes(zip);
       progress('正在核對分表後的頁末提示、下一頁表頭與最終目錄…');
       proof=await render(finalBytes,fonts,false,finalMode());
+      layout=await measureLayout(proof);
+    }
+    if(dense.size&&await balanceBoundaries(doc,layout,proof,illustratedProse)){
+      progress('正在複核圖表密集頁的末行與章末換頁…');
+      released=true;
+      await measureChanges(finalMode());
     }
   }
   return {fittedCount,word:new Blob([finalBytes],{type:blob.type}),proof:new File([proof],'瀏覽器自動分頁.pdf',{type:'application/pdf'})};

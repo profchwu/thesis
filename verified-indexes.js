@@ -1,7 +1,10 @@
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const all=(el,tag)=>Array.from(el.getElementsByTagNameNS(W,tag));
 const get=(el,key)=>el.getAttributeNS(W,key);
-const norm=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/[‐‑‒–—－]/g,'-').toUpperCase();
+// Match an imported nonbreaking separator next to a typed hyphen without
+// deleting either character from the source caption.
+const norm=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/[‐‑‒–—－]/g,'-')
+  .replace(/^([表圖]\d+)--(?=\d)/,'$1-').toUpperCase();
 const tag=(el,name)=>el.namespaceURI===W&&el.localName===name;
 function setInternalTarget(link,name){
   link.removeAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
@@ -165,7 +168,7 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
   const ps=all(doc,'p').filter(p=>tag(p.parentElement,'body'));
   const anchors=new Set(all(doc,'bookmarkStart').map(n=>get(n,'name')));
   let nextId=all(doc,'bookmarkStart').reduce((max,n)=>Math.max(max,Number(get(n,'id'))||0),0)+1;
-  const summary=[],updates=[];
+  const summary=[],updates=[],differences=[];
   for(const [id,group] of [[31,'M'],[32,'T'],[33,'F']]){
     const proof=evidence[id],row=rows[id-1];
     if(!row.selected||row.expected!=='目錄與對應頁碼'||!proof?.pass)continue;
@@ -197,14 +200,18 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
     if(!valid)throw Error('第 '+id+' 項：目錄條目與正文標題無法逐筆對應，請確認使用同一份稿件的分頁 PDF。');
     for(const [i,e] of entries.entries()){
       const target=targets[i],ref=proof.entries[i];
-      updates.push({position:ps.indexOf(e.p),title:e.textNodes.map(t=>t.textContent).join(''),before:e.nums.map(n=>n.textContent).join(''),page:ref.page});
+      const before=e.nums.map(n=>n.textContent).join('');
+      const page=before.replace(/\d+|[IVXLCDM]+/,()=>String(ref.page));
+      const comparable=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/‐/g,'-');
+      if(comparable(e.title)!==comparable(label(target)))
+        differences.push('第 '+page.trim()+' 頁　目錄「'+e.title+'」／正文「'+label(target)+'」');
+      updates.push({position:ps.indexOf(e.p),title:e.textNodes.map(t=>t.textContent).join(''),before,page});
+      e.nums.forEach((n,j)=>{n.textContent=j?'':page;});
       if(ref.bookmark){
         // Preserve the author's field, link and display title, including
         // custom TOC styles and captions anchored inside drawings.
-        e.nums.forEach((n,j)=>{n.textContent=j?'':ref.page;});
         continue;
       }
-      e.nums.forEach((n,j)=>{n.textContent=j?'':ref.page;});
       let name='ThesisPage'+nextId;while(anchors.has(name))name+='x';anchors.add(name);
       const make=kind=>doc.createElementNS(W,'w:'+kind),start=make('bookmarkStart'),end=make('bookmarkEnd');
       start.setAttributeNS(W,'w:id',nextId);start.setAttributeNS(W,'w:name',name);end.setAttributeNS(W,'w:id',nextId++);
@@ -215,7 +222,7 @@ export async function writeVerifiedIndexes(blob,evidence,rows){
     }
     summary.push(entries.length);
   }
-  if(!summary.length)return {blob,summary,updates};
+  if(!summary.length)return {blob,summary,updates,differences};
   zip.file('word/document.xml',new XMLSerializer().serializeToString(doc));
-  return {blob:await zip.generateAsync({type:'blob',mimeType:blob.type,compression:'DEFLATE'}),summary,updates};
+  return {blob:await zip.generateAsync({type:'blob',mimeType:blob.type,compression:'DEFLATE'}),summary,updates,differences};
 }
