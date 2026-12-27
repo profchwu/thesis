@@ -1,3 +1,5 @@
+import {documentType} from './document-type.js';
+import {conferenceRules,samplePage,labels as conferenceLabels} from './conference-rules.js';
 import {verifyOriginal} from './content-guard.js';
 import {recordCompletion} from './dashboard.js';
 import {writtenProfile,schoolNotes} from './written-profile.js';
@@ -9,6 +11,7 @@ import {refreshChecklist} from './checklist.js';
 import {auditDocumentFonts, readRequirement, openDocx, inspectDocx, formatDocx} from './engine.js?v=fonts2';
 const $=s=>document.querySelector(s);
 const defs=[['paper','紙張大小','select',['A4','Letter']],['top','上邊界（公分）','number'],['bottom','下邊界（公分）','number'],['left','左邊界（公分）','number'],['right','右邊界（公分）','number'],['coverMargins','獨立封面邊界（上 / 下 / 左 / 右）','text'],['cjk','中文字型','text'],['latin','英文字型','text'],['size','本文字級（pt）','number'],['line','本文行距（倍）','number'],['color','本文文字顏色','select',['黑色']],['page','頁碼位置','select',['頁尾置中','頁尾靠左','頁尾靠右']]];
+let activeSource=null;
 let thesis=null,requirements=null,rules={},output=null,report='',reportDoc=null,busy=false,plan=null;
 let enabledStructure=new Set(),reportData=null;
 const LIBRARY_KEY='thesis-studio-requirements-v1';
@@ -50,8 +53,51 @@ panel.querySelector('ol').replaceChildren(...Object.entries(profile||{}).map(([i
 check.type='checkbox';check.id='enable-structure-'+id;check.checked=enabledStructure.has(Number(id));
 check.addEventListener('change',()=>{if(check.checked)enabledStructure.add(Number(id));else enabledStructure.delete(Number(id));invalidate();});
 label.append(check,document.createTextNode(' '+structureNames[id-14]+'：'+(row.value||'需人工確認')+(row.points?' '+row.points+' pt':'')+'。'+row.at));li.append(label);return li;}));
-const container=$('#rules');container.replaceChildren();for(const [key,label,type,options] of defs){const rule=rules[key]??={value:'',enabled:false,evidence:''};const box=document.createElement('div');box.className='rule';const lab=document.createElement('label');lab.className='rule-label';const check=document.createElement('input');check.type='checkbox';check.checked=rule.enabled;check.id=`enable-${key}`;lab.append(check,document.createTextNode(label));const input=document.createElement(type==='select'?'select':'input');input.id=`rule-${key}`;input.setAttribute('aria-label',label);if(type==='select'){input.add(new Option('保留原格式',''));for(const v of options)input.add(new Option(v,v));}else{input.type=type;if(type==='number'){input.min=key==='size'?'6':key==='line'?'0.5':'0';input.max=key==='size'?'72':key==='line'?'4':'10';input.step='0.1';}input.placeholder='未辨識，保留原格式';}input.value=rule.value;const evidence=document.createElement('small');evidence.textContent=rule.evidence||'原文未明確辨識；如要套用，可自行指定。';check.addEventListener('change',()=>{rule.enabled=check.checked;invalidate();});input.addEventListener('input',()=>{rule.value=input.value;rule.enabled=!!input.value;check.checked=rule.enabled;rule.evidence='使用者手動指定';evidence.textContent=rule.evidence;invalidate();});const sourceDetails=document.createElement('details');sourceDetails.className='rule-evidence';const sourceSummary=document.createElement('summary');sourceSummary.textContent='來源';sourceDetails.append(sourceSummary,evidence);box.append(lab,input,sourceDetails);container.append(box);}update();}
-async function loadRules(text,name,samples={}){document.dispatchEvent(new Event('thesis-context-changed')); const {structureProfile:sampleProfile,documentFonts:whole,typography:pattern,...layout}=samples;
+const conf=requirements?.conference;
+const pending=activeSource&&!requirements;
+const choose=$('#document-type');
+choose.disabled=busy||!activeSource;
+if(!activeSource){choose.value='';$('#type-note').textContent='讀取格式規範後自動判別';}
+for(const selector of ['.scope-grid','.scope-note','label[for="table-cuts"]','#table-cuts','#repair-indexes']){
+  const el=selector==='#repair-indexes'?$(selector).parentElement:$(selector);
+  el.style.display=conf||pending?'none':'';
+}
+$('.compact-help').textContent=conf?'依規範自動辨識通欄區與雙欄起點，保留原稿文字和數字。':pending?'確認類型後才會載入排版設定。':'核對下方設定與正文起點，再列出預計修改項目。';
+$('#rules').style.display=pending?'none':'';
+$('#audit-review summary span').textContent=conf?'研討會排版與內容檢核':'排版達成率與人工核對';
+$('#audit-pdf').closest('label').hidden=!!conf;
+if(conf){
+  panel.hidden=false;
+  const entries=Object.entries(conf.v);
+  panel.querySelector('summary').textContent='研討會雙欄 · 規範辨識 '+entries.length+'/40｜查看逐項依據';
+  panel.querySelector('ol').replaceChildren(...entries.map(([id,val])=>{
+    const li=document.createElement('li');li.value=+id;li.textContent=conferenceLabels[id-1]+'　'+(Array.isArray(val)?val.join('–'):val);return li;
+  }));
+}
+const container=$('#rules');container.replaceChildren();for(const [key,label,type,options] of defs){if(conf&&["page","color","coverMargins"].includes(key))continue;const rule=rules[key]??={value:'',enabled:false,evidence:''};const box=document.createElement('div');box.className='rule';const lab=document.createElement('label');lab.className='rule-label';const check=document.createElement('input');check.type='checkbox';check.checked=rule.enabled;check.id=`enable-${key}`;lab.append(check,document.createTextNode(label));const input=document.createElement(type==='select'?'select':'input');input.id=`rule-${key}`;input.setAttribute('aria-label',label);if(type==='select'){input.add(new Option('保留原格式',''));for(const v of options)input.add(new Option(v,v));}else{input.type=type;if(type==='number'){input.min=key==='size'?'6':key==='line'?'0.5':'0';input.max=key==='size'?'72':key==='line'?'4':'10';input.step='0.1';}input.placeholder='未辨識，保留原格式';}input.value=rule.value;const evidence=document.createElement('small');evidence.textContent=rule.evidence||'原文未明確辨識；如要套用，可自行指定。';check.addEventListener('change',()=>{rule.enabled=check.checked;invalidate();});input.addEventListener('input',()=>{rule.value=input.value;rule.enabled=!!input.value;check.checked=rule.enabled;rule.evidence='使用者手動指定';evidence.textContent=rule.evidence;invalidate();});const sourceDetails=document.createElement('details');sourceDetails.className='rule-evidence';const sourceSummary=document.createElement('summary');sourceSummary.textContent='來源';sourceDetails.append(sourceSummary,evidence);box.append(lab,input,sourceDetails);container.append(box);}update();}
+async function loadRules(text,name,samples={},override=''){document.dispatchEvent(new Event('thesis-context-changed')); const detected=documentType(text,name),type=override||detected;
+activeSource={text,name,samples};
+requirements=null;rules={};enabledStructure.clear();invalidate();
+$('#document-type').value=type;
+$('#repair-indexes').checked=false;$('#table-cuts').value='';
+$('#document-font-note').hidden=true;$('#pdf-result').textContent='';
+$('#source-pages').value='';$('#audit-pdf').value='';
+$('#source').textContent=text;$('#requirements-name').textContent=name;
+$('#type-note').textContent=type?(override?'已手動選擇':'已自動辨識')+' · '+(type==='conference'?'研討會論文':'學位論文'):'類型不明或規範同時提及兩種論文，請選擇排版類型。';
+const conference=type==='conference'&&conferenceRules(text,samples.pageGeometry);
+if(!type||type==='conference'&&!conference){
+  if(type)$('#type-note').textContent='這份研討會規範未明訂雙欄，已停止套用雙欄與學位論文設定。';
+  drawRules();status($('#type-note').textContent);return;
+}
+const {pageGeometry,...degreeSamples}=samples;
+if(conference){
+  rules=structuredClone(conference.rules);enabledStructure.clear();
+  requirements={type,name,text,conference,sourceRules:conference.rules};
+  $('#document-font-note').hidden=true;$('#repair-indexes').checked=false;
+  $('#source').textContent=text;$('#requirements-name').textContent=name;invalidate();drawRules();
+  status('已辨識研討會雙欄規範，請檢視逐項依據。');return;
+}
+const {structureProfile:sampleProfile,documentFonts:whole,typography:pattern,...layout}=degreeSamples;
 let documentFonts=!!whole,typography=pattern;
 const combined={...sampleProfile,...writtenProfile(text)};
 if(sampleProfile?.[39]?.tableFonts)combined[39]={...combined[39],tableFonts:sampleProfile[39].tableFonts};
@@ -72,10 +118,21 @@ if(!whole&&text.replace(/\s/g,'').includes('金門大學')){
  }
 }
 const structureProfile=Object.keys(combined).length?combined:undefined;
-const sourceRules={...layout,...readRequirement(text)};rules=structuredClone(sourceRules);enabledStructure=new Set(Object.keys(structureProfile||{}).map(Number));requirements={name,text,structureProfile,sourceRules,documentFonts,typography};
+const sourceRules={...layout,...readRequirement(text)};rules=structuredClone(sourceRules);enabledStructure=new Set(Object.keys(structureProfile||{}).map(Number));requirements={type,name,text,structureProfile,sourceRules,documentFonts,typography};
 $('#document-font-note').hidden=!documentFonts;$('#repair-indexes').checked=Boolean(structureProfile?.[31]?.value);$('#source').textContent=text;$('#requirements-name').textContent=name;invalidate();drawRules();status(`已讀取「${name}」。請檢視擷取結果；未辨識與特殊要求請參閱原文。`);}
-function lock(value){busy=value;for(const s of ['#source-pages','#thesis','#requirements','#preset','#saved-requirements','#scope','#body-start'])$(s).disabled=value||(s==='#body-start'&&!thesis);for(const el of document.querySelectorAll('#rules input,#rules select,#structure-source input,#table-cuts,#repair-indexes'))el.disabled=value;update();}
-async function upload(file,kind){if(!file||busy)return;document.dispatchEvent(new Event('thesis-context-changed'));lock(true);invalidate();$('#table-cuts').value='';status('正在讀取檔案…');try{if(file.size>(kind==='thesis'?30:15)*1024*1024)throw Error('檔案超過大小上限，請縮小後再試。');const ext=file.name.split('.').pop().toLowerCase();if(kind==='thesis'){if(thesis)$('#source-pages').value='';if(ext!=='docx')throw Error('論文請使用 .docx。舊版 .doc 請先在 Word 另存為 .docx。');const bytes=await file.arrayBuffer();const zip=await openDocx(bytes);const info=await inspectDocx(zip);thesis={name:file.name,bytes,info};$('#thesis-name').textContent=file.name;const start=$('#body-start');start.replaceChildren();start.add(new Option('請選擇正文起點',''));for(const p of info.paragraphs.filter(p=>p.text.trim()))start.add(new Option(`${p.index+1} · ${p.text.slice(0,80)}`,String(p.index)));if(info.start>=0)start.value=String(info.start);status(`已讀取 ${info.paragraphs.filter(p=>p.text.trim()).length} 個段落。${info.start>=0?'已找到可能的正文起點，請確認。':'請選擇正文起始段落，或改為套用全文一般段落。'}`);}else{let text='',samples={};if(ext==='txt')text=await file.text();else if(ext==='docx'){const zip=await openDocx(await file.arrayBuffer());const info=await inspectDocx(zip,{template:true});samples=info.samples??{};text=info.paragraphs.map(p=>p.text).join('\n');}else if(ext==='pdf'){const pdfjs=await import('./vendor/pdf.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;try{if(pdf.numPages>150)throw Error('規範 PDF 超過 150 頁，請擷取相關章節再上傳。');for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n);const content=await page.getTextContent();text+=content.items.map(i=>i.str+(i.hasEOL?'\n':' ')).join('')+'\n';}}finally{await pdf.destroy();}}else throw Error('規範請使用 PDF、.docx 或 UTF-8 TXT。');if(text.replace(/\s/g,'').length<30)throw Error('無法讀取足夠文字。掃描 PDF 請先做文字辨識（OCR），或改用文字版規範。');await loadRules(text,file.name,samples);await rememberRequirement(text,file.name,samples);}}catch(e){if(kind==='thesis'){thesis=null;$('#thesis-name').textContent='讀取失敗，請重新選擇';$('#body-start').replaceChildren(new Option('上傳論文後選擇',''));}else{requirements=null;rules={};enabledStructure.clear();$('#requirements-name').textContent='讀取失敗，請重新選擇';$('#source').textContent='尚未載入格式要求。';drawRules();}status(e.message||'無法讀取檔案，請確認格式及密碼保護。',true);}finally{lock(false);}}
+$('#document-type').addEventListener('change',async e=>{
+  if(!activeSource||busy)return;
+  const {text,name,samples}=activeSource;
+  lock(true);
+  try{await loadRules(text,name,samples,e.target.value)}
+  catch(error){requirements=null;rules={};enabledStructure.clear();drawRules();status(error.message,true)}
+  finally{lock(false)}
+});
+function lock(value){busy=value;$('#document-type').disabled=value||!activeSource;for(const s of ['#source-pages','#thesis','#requirements','#preset','#saved-requirements','#scope','#body-start'])$(s).disabled=value||(s==='#body-start'&&!thesis);for(const el of document.querySelectorAll('#rules input,#rules select,#structure-source input,#table-cuts,#repair-indexes'))el.disabled=value;update();}
+async function upload(file,kind){if(!file||busy)return;document.dispatchEvent(new Event('thesis-context-changed'));lock(true);invalidate();$('#table-cuts').value='';status('正在讀取檔案…');try{if(file.size>(kind==='thesis'?30:15)*1024*1024)throw Error('檔案超過大小上限，請縮小後再試。');const ext=file.name.split('.').pop().toLowerCase();if(kind==='thesis'){if(thesis)$('#source-pages').value='';if(ext!=='docx')throw Error('論文請使用 .docx。舊版 .doc 請先在 Word 另存為 .docx。');const bytes=await file.arrayBuffer();const zip=await openDocx(bytes);const info=await inspectDocx(zip);thesis={name:file.name,bytes,info};$('#thesis-name').textContent=file.name;const start=$('#body-start');start.replaceChildren();start.add(new Option('請選擇正文起點',''));for(const p of info.paragraphs.filter(p=>p.text.trim()))start.add(new Option(`${p.index+1} · ${p.text.slice(0,80)}`,String(p.index)));if(info.start>=0)start.value=String(info.start);status(`已讀取 ${info.paragraphs.filter(p=>p.text.trim()).length} 個段落。${info.start>=0?'已找到可能的正文起點，請確認。':'請選擇正文起始段落，或改為套用全文一般段落。'}`);}else{let text='',samples={};if(ext==='txt')text=await file.text();else if(ext==='docx'){const zip=await openDocx(await file.arrayBuffer());const info=await inspectDocx(zip,{template:true});samples=info.samples??{};text=info.paragraphs.map(p=>p.text).join('\n');}else if(ext==='pdf'){const pdfjs=await import('./vendor/pdf.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;try{if(pdf.numPages>150)throw Error('規範 PDF 超過 150 頁，請擷取相關章節再上傳。');for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n);const content=await page.getTextContent();
+if(n<3)(samples.pageGeometry??=[]).push(samplePage(content.items,page.view[2],page.view[3]));
+text+=content.items.map(i=>i.str+(i.hasEOL?'\n':' ')).join('')+'\n';}}finally{await pdf.destroy();}}else throw Error('規範請使用 PDF、.docx 或 UTF-8 TXT。');if(text.replace(/\s/g,'').length<30)throw Error('無法讀取足夠文字。掃描 PDF 請先做文字辨識（OCR），或改用文字版規範。');if(documentType(text,file.name)==='degree')delete samples.pageGeometry;
+await loadRules(text,file.name,samples);await rememberRequirement(text,file.name,samples);}}catch(e){if(kind==='thesis'){thesis=null;$('#thesis-name').textContent='讀取失敗，請重新選擇';$('#body-start').replaceChildren(new Option('上傳論文後選擇',''));}else{activeSource=null;requirements=null;rules={};enabledStructure.clear();$('#requirements-name').textContent='讀取失敗，請重新選擇';$('#source').textContent='尚未載入格式要求。';drawRules();}status(e.message||'無法讀取檔案，請確認格式及密碼保護。',true);}finally{lock(false);}}
 for(const kind of ['thesis','requirements']){const input=$(`#${kind}`),drop=$(`#${kind}-drop`);input.addEventListener('change',()=>upload(input.files[0],kind));drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag');});drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');upload(e.dataTransfer.files[0],kind);});}
 async function loadPreset(){if(busy)return;lock(true);try{const response=await fetch('./nthu.json');if(!response.ok)throw Error('無法載入清大規範');await loadRules((await response.json()).text,'清大研究生畢業論文格式｜114.05.29');$('#saved-requirements').value='nthu';}catch(e){status(e.message,true);}finally{lock(false);}}
 $('#preset').addEventListener('click',loadPreset);
@@ -96,17 +153,17 @@ $('#saved-requirements').addEventListener('change',async()=>{
      }
      await loadRules(saved.text,saved.name,samples);return;
    }
-   requirements=null;rules={};enabledStructure.clear();$('#source').textContent='尚未載入格式要求。';$('#requirements-name').textContent='尚未選擇檔案';drawRules();
- }catch(e){requirements=null;rules={};enabledStructure.clear();drawRules();status(e.message,true);}finally{lock(false);}
+   activeSource=null;requirements=null;rules={};enabledStructure.clear();$('#source').textContent='尚未載入格式要求。';$('#requirements-name').textContent='尚未選擇檔案';drawRules();
+ }catch(e){activeSource=null;requirements=null;rules={};enabledStructure.clear();drawRules();status(e.message,true);}finally{lock(false);}
 });
 $('#table-cuts').addEventListener('input',invalidate);
 $('#repair-indexes').addEventListener('change',invalidate);
 $('#scope').addEventListener('change',invalidate);$('#body-start').addEventListener('change',invalidate);
-async function run(mode='preview'){if(mode==='apply'&&!plan)throw Error('請先重新檢視預計修改清單。');if(busy||!thesis||!requirements)throw Error('請先上傳論文及讀取格式要求。');const selected={};for(const [key,label,type] of defs){const r=rules[key];if(!r?.enabled)continue;if(!String(r.value).trim())throw Error(`請填寫「${label}」，或取消勾選。`);if(type==='number'){const n=Number(r.value),el=$(`#rule-${key}`);if(!Number.isFinite(n)||n<Number(el.min)||n>Number(el.max))throw Error(`「${label}」超出可用範圍（${el.min}–${el.max}）。`);selected[key]=n;}else selected[key]=r.value;}if(!Object.keys(selected).length&&!enabledStructure.size)throw Error('請至少選擇一項排版設定。');const start=$('#scope').value==='all'?0:Number($('#body-start').value);if($('#scope').value==='body'&&$('#body-start').value==='')throw Error('請先選擇正文起始段落。');if(selected.coverMargins&&!/^(?:\s*\d+(?:\.\d+)?\s*\/){3}\s*\d+(?:\.\d+)?\s*$/.test(selected.coverMargins))throw Error('封面邊界請輸入四個以 / 分隔的公分數。');selected.structureProfile=requirements.structureProfile?Object.fromEntries(Object.entries(requirements.structureProfile).filter(([id])=>enabledStructure.has(Number(id)))):undefined;selected.documentFonts=requirements.documentFonts;selected.typography=requirements.typography;
+async function run(mode='preview'){if(mode==='apply'&&!plan)throw Error('請先重新檢視預計修改清單。');if(busy||!thesis||!requirements)throw Error('請先上傳論文及讀取格式要求。');const selected={};for(const [key,label,type] of defs){const r=rules[key];if(!r?.enabled||!$('#rule-'+key))continue;if(!String(r.value).trim())throw Error(`請填寫「${label}」，或取消勾選。`);if(type==='number'){const n=Number(r.value),el=$(`#rule-${key}`);if(!Number.isFinite(n)||n<Number(el.min)||n>Number(el.max))throw Error(`「${label}」超出可用範圍（${el.min}–${el.max}）。`);selected[key]=n;}else selected[key]=r.value;}if(!Object.keys(selected).length&&!enabledStructure.size)throw Error('請至少選擇一項排版設定。');const conf=requirements.conference;const start=conf||$('#scope').value==='all'?0:Number($('#body-start').value);if(!conf&&$('#scope').value==='body'&&$('#body-start').value==='')throw Error('請先選擇正文起始段落。');if(selected.coverMargins&&!/^(?:\s*\d+(?:\.\d+)?\s*\/){3}\s*\d+(?:\.\d+)?\s*$/.test(selected.coverMargins))throw Error('封面邊界請輸入四個以 / 分隔的公分數。');selected.structureProfile=requirements.structureProfile?Object.fromEntries(Object.entries(requirements.structureProfile).filter(([id])=>enabledStructure.has(Number(id)))):undefined;selected.documentFonts=requirements.documentFonts;selected.typography=requirements.typography;
 selected.correctTable41=mode==='preview'
   ? !!(thesis.info.hasTable41Marker&&selected.typography&&selected.structureProfile?.[39]?.value==='續下頁／（續）')
   : plan.correctTable41;
-selected.tableCuts=$('#table-cuts').value;selected.repairIndexes=$('#repair-indexes').checked;lock(true);invalidate();status(mode==='preview'?'正在比對論文與格式要求，整理預計修改清單…':'正在套用已確認的修改…');await new Promise(resolve=>setTimeout(resolve,30));try{const result=await formatDocx(thesis.bytes,selected,start,{preview:mode==='preview'});let changes=result.changes;const warnings=[...result.warnings];warnings.push('已選取目錄修復及對應規範時，網站會在下載前分頁並核對目錄。','封面、書名頁、簽章文件、章節順序、摘要頁數與關鍵詞、圖表標號及引用格式需人工核對；本工具不代寫或移動內容。');if(/清華/.test(requirements.text))warnings.push('清大規範另要求封面中英並列、封面後一頁空白頁、摘要關鍵詞 5–7 個、圖說在下／表說在上；請對照原文逐項確認。','紙本封底、書背、米黃色封面、裝訂與繳交份數需於印製時處理。');if(mode==='preview'){plan={changes,warnings,correctTable41:selected.correctTable41};
+selected.tableCuts=conf?'':$('#table-cuts').value;selected.repairIndexes=!conf&&$('#repair-indexes').checked;lock(true);invalidate();status(mode==='preview'?'正在比對論文與格式要求，整理預計修改清單…':'正在套用已確認的修改…');await new Promise(resolve=>setTimeout(resolve,30));try{const result=conf?await (await import('./conference.js')).formatConference(thesis.bytes,conf,selected,mode==='preview',message=>{currentProgress?.step(3,'計算分頁',message);status(message)}):await formatDocx(thesis.bytes,selected,start,{preview:mode==='preview'});let changes=result.changes;const warnings=[...result.warnings];if(!conf)warnings.push('已選取目錄修復及對應規範時，網站會在下載前分頁並核對目錄。','封面、書名頁、簽章文件、章節順序、摘要頁數與關鍵詞、圖表標號及引用格式需人工核對；本工具不代寫或移動內容。');if(!conf&&/清華/.test(requirements.text))warnings.push('清大規範另要求封面中英並列、封面後一頁空白頁、摘要關鍵詞 5–7 個、圖說在下／表說在上；請對照原文逐項確認。','紙本封底、書背、米黃色封面、裝訂與繳交份數需於印製時處理。');if(mode==='preview'){plan={changes,warnings,correctTable41:selected.correctTable41};
 $('#confirm-format').textContent=selected.correctTable41?'確認表 4-1「(績)」改為「(續)」並排版':'確認以上修改，產生 Word';
 for(const [selector,items]of [['#planned-changes',changes.length?changes:['選取的設定與原檔一致，無新增修改。']],['#planned-locations',result.locations.length?result.locations:['沒有段落或頁面格式需要修改；欄位更新設定如有變動會列於上方。']],['#planned-warnings',warnings]]){$(selector).replaceChildren(...items.map(t=>{const li=document.createElement('li');li.textContent=t;return li;}));}$('#plan-summary').textContent=`「${thesis.name}」將依「${requirements.name}」調整。請先檢視以下項目，確認後才產生修改檔。`;$('#plan').hidden=false;refreshChecklist('plan');status('已列出預計修改的位置及範圍，尚未套用。');if(innerWidth<1000)$('#plan').scrollIntoView({behavior:'smooth',block:'start'});return{changes,warnings};}const timestamp=new Date().toLocaleString('zh-TW');
 let automaticProof=null;
@@ -124,27 +181,32 @@ if(selected.repairIndexes && [31,32,33].some(id=>selected.structureProfile?.[id]
   if(paginated.fittedCount)changes.push('收回短末頁：'+paginated.fittedCount+' 個正文段落的字距收緊 0.25 點；字級與行距沿用選取的設定。');
 }
 currentProgress?.step(4,'核對排版','正在比對頁碼、標題與圖表位置');
-const inspected=await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
-const rows=assess({...requirements.sourceRules,structureProfile:requirements.structureProfile},inspected.samples||{},rules,enabledStructure);
-reportData={original:thesis.name,source:requirements.name,date:timestamp,start,changes,warnings,rows,schoolNotes:schoolNotes(requirements.text),settings:defs.filter(([key])=>rules[key]?.enabled).map(([key,label])=>({label,...rules[key]}))};
+const inspected=conf?{}:await inspectDocx(await openDocx(await result.blob.arrayBuffer()),{template:true});
+const rows=conf?result.rows:assess({...requirements.sourceRules,structureProfile:requirements.structureProfile},inspected.samples||{},rules,enabledStructure);
+reportData={conferenceScore:result.conferenceScore,original:thesis.name,source:requirements.name,date:timestamp,start:conf?result.start:start,changes,warnings,rows,schoolNotes:conf?[]:schoolNotes(requirements.text),settings:defs.filter(([key])=>rules[key]?.enabled).map(([key,label])=>({label,...rules[key]}))};
 reportData.originalBytes=thesis.bytes;reportData.selection=selected;
 reportData.fontSettings={documentFonts:selected.documentFonts,cjk:selected.cjk,latin:selected.latin};
 reportData.originalChanges=[...changes];reportData.baseWord=result.blob;reportData.proofProfile=inspected.samples?.structureProfile||{};
 $('#audit-pdf').value='';$('#pdf-result').textContent='';drawAudit(rows);
 output=null;
-const pageSource=automaticProof||$('#source-pages').files[0];
+const pageSource=conf?null:automaticProof||$('#source-pages').files[0];
+if(conf){
+  output=result.blob;
+  $('#audit-score').textContent='研討會雙欄 · 辨識 '+result.conferenceScore.recognition+'　符合 '+result.conferenceScore.automatic;
+  $('#audit-items').replaceChildren(...rows.filter(r=>r.expected).map(r=>{const p=document.createElement('p');p.textContent=r.id+' '+r.name+'　'+r.status+'　'+r.where;return p}));
+}
 if(pageSource){
   try{await applyPageProof(pageSource,reportData,++proofRun,!!automaticProof);}
   catch(err){invalidate();throw err;}
 }
-if(!pageSource){
+if(!pageSource&&!conf){
   try{await verifyFinal(result.blob,reportData,[]);output=result.blob;drawAudit(rows);}
   catch(err){invalidate();throw err;}
 }
 currentProgress?.step(5,'產生檔案','正在建立 Word 和排版報告書');
 changes=reportData.changes;
 reportDoc=await createLayoutReport(reportData);
-recordCompletion(thesis);report=`論文格式修改說明\n網站作者：${AUTHOR}\n免責聲明：${DISCLAIMER}\n\n論文：${thesis.name}\n格式來源：${requirements.name}\n時間：${timestamp}\n一般段落的字級與行距：第 ${start+1} 個段落起\n\n已修改\n${changes.map(s=>'• '+s).join('\n')||'• 選取的設定與原檔一致，無新增修改。'}\n\n仍需確認\n${warnings.map(s=>'• '+s).join('\n')}\n\n修改位置與逐項檢核\n${result.locations.join('\n')}\n\n套用設定與來源\n${defs.filter(([key])=>rules[key]?.enabled).map(([key,label])=>`• ${label}：${rules[key].value}；${rules[key].evidence}`).join('\n')}`;for(const [selector,items]of [['#changes',changes.length?changes:['選取的設定與原檔一致，無新增修改。']],['#warnings',warnings]]){$(selector).replaceChildren(...items.map(t=>{const li=document.createElement('li');li.textContent=t;return li;}));}$('#result-summary').textContent=`已產生 ${outputNames(thesis.name).thesis}。請依修改紀錄核對封面、目錄、正文與待確認項目。`;$('#result').hidden=false;refreshChecklist('result');status(pageSource?$('#pdf-result').textContent:'Word 與報告已產生；如需依實頁更新目錄，請在核對區加入同版分頁 PDF。');if(innerWidth<1000)$('#result').scrollIntoView({behavior:'smooth',block:'start'});return{changes,warnings};}finally{lock(false);}}
+recordCompletion(thesis);report=`論文格式修改說明\n網站作者：${AUTHOR}\n免責聲明：${DISCLAIMER}\n\n論文：${thesis.name}\n格式來源：${requirements.name}\n時間：${timestamp}\n一般段落的字級與行距：第 ${start+1} 個段落起\n\n已修改\n${changes.map(s=>'• '+s).join('\n')||'• 選取的設定與原檔一致，無新增修改。'}\n\n仍需確認\n${warnings.map(s=>'• '+s).join('\n')}\n\n修改位置與逐項檢核\n${result.locations.join('\n')}\n\n套用設定與來源\n${defs.filter(([key])=>rules[key]?.enabled).map(([key,label])=>`• ${label}：${rules[key].value}；${rules[key].evidence}`).join('\n')}`;for(const [selector,items]of [['#changes',changes.length?changes:['選取的設定與原檔一致，無新增修改。']],['#warnings',warnings]]){$(selector).replaceChildren(...items.map(t=>{const li=document.createElement('li');li.textContent=t;return li;}));}$('#result-summary').textContent=conf?$('#audit-score').textContent:`已產生 ${outputNames(thesis.name).thesis}。請依修改紀錄核對封面、目錄、正文與待確認項目。`;$('#result').hidden=false;refreshChecklist('result');status(conf?'已完成研討會雙欄排版與原稿比對。':pageSource?$('#pdf-result').textContent:'Word 與報告已產生；如需依實頁更新目錄，請在核對區加入同版分頁 PDF。');if(innerWidth<1000)$('#result').scrollIntoView({behavior:'smooth',block:'start'});return{changes,warnings};}finally{lock(false);}}
 $('#format').addEventListener('click',()=>run('preview').catch(e=>status(e.message,true)));
 $('#confirm-format').addEventListener('click',async()=>{
   if(busy)return;

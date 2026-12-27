@@ -229,6 +229,27 @@ function stabilizeObjects(doc,bodyStart){
 }
 // Fetch the four public assets concurrently. The service worker reads the
 // compressed engine files from this cache when the converter starts.
+export async function conferencePreview(blob,progress){
+  const fonts=await loadPaginationAssets(progress);
+  progress('正在量測研討會版面及末頁兩欄…');
+  // Only adjust the substitute font in the browser proof. The DOCX keeps
+  // its original Kai glyph metrics and character spacing.
+  const z=await JSZip.loadAsync(await blob.arrayBuffer());
+  const d=parse(await z.file('word/document.xml').async('string'));
+  for(const r of nodes(d,'r')){
+    const pr=first(r,'rPr');
+    if(!pr||first(pr,'spacing')||!['標楷體','DFKai-SB'].includes(get(first(pr,'rFonts'),'eastAsia'))||!/[一-鿿]/.test(text(r)))continue;
+    const track=make(d,'spacing');put(track,'val','-9');pr.append(track);
+  }
+  z.file('word/document.xml',serialize(d));
+  const bytes=await zipBytes(z);
+  try{return await render(bytes,fonts,false,false,45000)}
+  catch(error){
+    if(!error.message.includes('逾時'))throw error;
+    progress('量測逾時，正在重新啟動分頁引擎…');
+    return render(bytes,fonts,false,false,120000);
+  }
+}
 async function loadPaginationAssets(progress){
   const files=['NotoSerifTC.ttf','Tinos-Regular.ttf','soffice.wasm.gz','soffice.data.gz'];
   let cache;

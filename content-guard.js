@@ -96,7 +96,15 @@ function blocks(doc){
   }
   return list;
 }
-function verifyBody(source,target,updates){
+function verifyBody(source,target,updates,allowRunSplit){
+  function adjacent(payload){
+    const result=[];
+    for(const token of payload){
+      if(token[0]==='text'&&result.at(-1)?.[0]==='text')result.at(-1)[1]+=token[1];
+      else result.push([...token]);
+    }
+    return result;
+  }
   const from=blocks(source),to=blocks(target);
   const inserted=new Map(all(target,'bookmarkStart').filter(b=>/^ThesisPage/.test(val(b,'name')))
     .map(b=>[val(b,'name'),all(b.parentElement,'t').map(t=>t.textContent).join('').trim()]));
@@ -140,7 +148,7 @@ function verifyBody(source,target,updates){
       }
       i++;continue;
     }
-    if(a&&!a.rows&&!b.rows&&same(a.payload,b.payload)){i++;j++;continue;}
+    if(a&&!a.rows&&!b.rows&&(same(a.payload,b.payload)||allowRunSplit&&same(adjacent(a.payload),adjacent(b.payload)))){i++;j++;continue;}
     const update=pages.get(b.position);
     if(a?.page&&b.ref&&update&&update.title===b.title&&update.page===b.page&&
        a.title===b.title&&a.page===update.before){
@@ -158,7 +166,7 @@ function verifyBody(source,target,updates){
   }
   return {changed,entries,merged,notices,headers};
 }
-export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false){
+export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,allowRunSplit=false){
   const [original,result]=await Promise.all([JSZip.loadAsync(bytes),JSZip.loadAsync(await blob.arrayBuffer())]);
   const main='word/document.xml';
   const [a,b]=await Promise.all([read(original,main),read(result,main)]);
@@ -169,7 +177,7 @@ export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false)
     if(!marker)fail('表 4-1 續表標記');
     marker.node.replaceData(marker.offset,1,'續');
   }
-  const report=verifyBody(a,b,updates);
+  const report=verifyBody(a,b,updates,allowRunSplit);
   const names=Object.keys(original.files);
   // Rebuild the expected local chart references from the source caches.
   // Compare generated spreadsheet parts separately (ZIP timestamps vary).
