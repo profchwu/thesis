@@ -11,3 +11,13 @@ export function documentType(text,name=''){
   if(/指導教授|書背|學校論文|論文裝訂|金門大學論文格式|thesis/i.test(s))return 'degree';
   return '';
 }
+
+export function manuscriptType(paragraphs){
+  const top=paragraphs.slice(0,60).map(p=>p.text.replace(/\s/g,''));
+  const degree=top.slice(0,18).some(t=>/^(?:[碩博]士(?:學位)?論文|學位論文|doctoraldissertation|master'?sthesis)/i.test(t))||
+    top.some(t=>/指導教授/.test(t))&&top.some(t=>/^研究生[:：]/.test(t));
+  if(degree)return 'degree';
+  if(top.some(t=>/^(?:摘要|abstract)(?:[:：]|$)/i.test(t))&&top.some(t=>/^關鍵[字詞]|^keywords/i.test(t))&&
+     top.some(t=>/@|conference|研討會/i.test(t)))return 'conference';
+  return '';
+}

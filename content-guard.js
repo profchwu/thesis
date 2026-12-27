@@ -166,7 +166,7 @@ function verifyBody(source,target,updates,allowRunSplit){
   }
   return {changed,entries,merged,notices,headers};
 }
-export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,allowRunSplit=false){
+export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,allowRunSplit=false,frontOrder=null){
   const [original,result]=await Promise.all([JSZip.loadAsync(bytes),JSZip.loadAsync(await blob.arrayBuffer())]);
   const main='word/document.xml';
   const [a,b]=await Promise.all([read(original,main),read(result,main)]);
@@ -176,6 +176,12 @@ export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,
     const marker=table41Marker(a);
     if(!marker)fail('表 4-1 續表標記');
     marker.node.replaceData(marker.offset,1,'續');
+  }
+  if(frontOrder){
+    const body=all(a,'body')[0],original=Array.from(body.children);
+    if(frontOrder.length!==original.length||new Set(frontOrder).size!==original.length||
+        frontOrder.some((i,j)=>!Number.isInteger(i)||!original[i]||i!==j&&original[i].localName!=='p'))fail('前置段落順序');
+    for(const i of frontOrder)body.append(original[i]);
   }
   const report=verifyBody(a,b,updates,allowRunSplit);
   const names=Object.keys(original.files);

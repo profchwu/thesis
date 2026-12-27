@@ -1,8 +1,9 @@
+import {arrangeFront,reconcileSections,planSpans,inlinePicture,insertSpans} from './conference-flow.js';
 import {labels,keys} from './conference-rules.js';
 import {verifyOriginal} from './content-guard.js';
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const all=(p,k)=>Array.from(p.getElementsByTagNameNS(W,k));
-const child=(p,k)=>Array.from(p.children).find(n=>n.namespaceURI===W&&n.localName===k);
+const child=(p,k)=>Array.from(p?.children||[]).find(n=>n.namespaceURI===W&&n.localName===k);
 const attr=(p,k='val')=>p?.getAttributeNS(W,k);
 const txt=p=>all(p,'t').map(t=>t.textContent).join('').trim();
 const order={pPr:'pStyle keepNext keepLines pageBreakBefore widowControl numPr suppressLineNumbers pBdr shd tabs snapToGrid spacing ind contextualSpacing jc outlineLvl rPr sectPr',rPr:'rStyle rFonts b bCs i iCs caps smallCaps strike color spacing w kern position sz szCs highlight u vertAlign lang',sectPr:'headerReference footerReference type pgSz pgMar paperSrc pgBorders lnNumType pgNumType cols docGrid',tblPr:'tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook'};
@@ -38,13 +39,15 @@ function classify(ps){
       return 'author';
     }
     if(/^(參考文獻|參考資料|references|bibliography)$/i.test(s)){refs=true;return 'refTitle'}
+    if(/^附錄/.test(s))refs=false;
     if(refs)return 'reference';
     if(abs.test(s))return 'abstract';
     if(/^(摘要|abstract)[:：]/i.test(s))return 'inlineAbstract';
     if(kw.test(t))return 'keywords';
-    if(/^(致謝|謝誌|acknowledg[e]?ments?)$/i.test(s))return 'thanks';
+    if(/^(誌謝|致謝|謝誌|acknowledg[e]?ments?)$/i.test(s))return 'thanks';
     if(/^(圖|fig(?:ure)?\.?)\s*\d+\s*[:：.、\s]/i.test(t))return 'figure';
     if(/^(表|table)\s*\d+\s*[:：.、\s]/i.test(t))return 'table';
+    if(/^第.{1,3}節/.test(t))return 'h2';
     if(/^\d+(\.\d+)+\.?(?:\s|[\u3400-\u9fff])/.test(t)||/^Heading[2-9]$/i.test(attr(all(p,'pStyle')[0])))return 'h2';
     if(/^(?:\d+[.、．](?!\d)|第.{1,3}章|前言$|Introduction$)/i.test(t)||/^Heading1$/i.test(attr(all(p,'pStyle')[0])))return 'h1';
     if(p.getElementsByTagNameNS('*','oMath').length||/[=＝].*[（(]\d+[）)]$/.test(t))return 'equation';
@@ -145,7 +148,24 @@ export async function formatConference(bytes,profile,selected,preview,progress){
   const c=structuredClone(profile),v=c.v;
   for(const [k,id] of Object.entries(keys))if(selected[k]!=null)v[id]=selected[k];else delete v[id];
   const zip=await JSZip.loadAsync(bytes),doc=parse(await zip.file('word/document.xml').async('string'));
-  const body=all(doc,'body')[0],ps=Array.from(body.children).filter(n=>n.localName==='p'),roles=classify(ps);
+  const body=all(doc,'body')[0],degree=!!selected.fromDegree;
+  const original=new Map(Array.from(body.children,(p,i)=>[p,i]));
+  const meta=arrangeFront(body,degree);
+  const frontOrder=meta.moved?Array.from(body.children,p=>original.get(p)):null;
+  const ps=Array.from(body.children).filter(n=>n.localName==='p'),roles=classify(ps);
+  let appendix=false;
+  for(const [i,p] of ps.entries()){
+    const code=all(p,'instrText').map(n=>n.textContent).join(''),s=txt(p).replace(/\s/g,'');
+    if(/\bPAGEREF\b/.test(code)){roles[i]='index';continue}
+    if(/^(?:表|圖)?目錄$/.test(s)){roles[i]='indexTitle';continue}
+    if(meta.titles.has(p))roles[i]='title';
+    if(meta.english.has(p))roles[i]='abstractMeta';
+    if(meta.small.has(p))roles[i]='unit';
+    if(degree&&/^附錄.{0,5}問卷/.test(s))appendix=true;
+    if(appendix)roles[i]='appendix';
+    else if(all(p,'drawing').length&&!Array.from(p.children).some(r=>r.localName==='r'&&child(r,'t')?.textContent.trim()))roles[i]='image';
+    else if(/^表\d+[-‐]\d+/.test(s)&&p.nextElementSibling?.localName==='tbl')roles[i]='table';
+  }
   const at=k=>roles.indexOf(k),start=v[20]==='正文起雙欄'?at('h1'):at('abstract')>=0?at('abstract'):at('inlineAbstract')>=0?at('inlineAbstract'):at('h1');
   if(start<1)throw Error('找不到適合的雙欄起點，已保留原稿。');
   const sections=all(doc,'sectPr'),end=child(body,'sectPr')||set(body,'sectPr');
@@ -158,9 +178,26 @@ export async function formatConference(bytes,profile,selected,preview,progress){
   const width=Math.floor((available-gap)/2);
   if(width<720||gap<0||height-m.top-m.bottom<720)throw Error('規範的頁面、邊界和欄距無法容納雙欄。');
   const changes=['研討會雙欄排版，欄寬 '+(width/cm(1)).toFixed(2)+' cm，欄距 '+(gap/cm(1)).toFixed(2)+' cm','題名、作者資料通欄，第 '+(start+1)+' 段起雙欄','保留所有原稿文字、數字與圖表資料，僅調整版面。'];
+  const flow=planSpans(body,ps,roles,start,width,degree);
+  if(meta.moved)changes.push('學位原稿轉研討會格式。前移中英文題名、摘要和關鍵詞，保留誌謝、目錄及附錄，不沿用學位頁碼與底圖。');
+  changes.push('自動跨欄：'+flow.tables.size+' 個寬表區塊、'+flow.pictures.size+' 組大圖。');
   const warnings=[],locations=ps.flatMap((p,i)=>names[roles[i]]?['第 '+(i+1)+' 段　'+txt(p).slice(0,40)]:[]);
+  // Authoring templates often end the title block with a hard break.
+  // Keep actual text and objects, but let the abstract flow on page one.
+  const intro=roles.indexOf('h1'),key=roles.indexOf('keywords');
+  const through=degree?ps.length-1:intro>=0?intro:key>=0?key:start;
+  let released=0;
+  for(const p of ps.slice(0,through+1)){
+    for(const br of all(p,'br')){
+      if(!['page','column'].includes(attr(br,'type'))||br.closest('drawing,pict,txbxContent'))continue;
+      if(txt(p)&&all(p,'t').some(t=>br.compareDocumentPosition(t)&4)&&all(p,'t').some(t=>br.compareDocumentPosition(t)&2))br.removeAttributeNS(W,'type');
+      else br.remove();
+      released++;
+    }
+  }
+  if(released)changes.push('已解除首頁題名至前言間的 '+released+' 個強制換頁或換欄。');
   if(preview)return {changes,warnings,locations};
-  if(sections.some(s=>s!==end&&all(s,'headerReference').length+all(s,'footerReference').length))throw Error('原稿含多節獨立頁首頁尾，無法安全合併，已停止輸出。');
+  await reconcileSections(zip,sections,end,degree,v[11]);
   for(const s of sections)if(s!==end)s.remove();
   const split=(p,n,continuous)=>{
     const s=end.cloneNode(true);
@@ -168,8 +205,43 @@ export async function formatConference(bytes,profile,selected,preview,progress){
     section(s,n,gap,page,height,m,continuous);
     set(p,'pPr').append(s);return s;
   };
-  ps.forEach((p,i)=>style(p,roles[i],c));
-  const front=split(ps[start-1],1,false);
+  const groups=new Set(flow.groups.flat()),drawings=new Map();
+  for(const [i,p] of ps.entries()){
+    const role=roles[i],pr=set(p,'pPr');
+    if(role==='image'||all(p,'drawing').length){
+      if(!groups.has(p))inlinePicture(p);
+      for(const drawing of all(p,'drawing'))drawings.set(drawing,drawing.cloneNode(true));
+    }
+    style(p,role,c);
+    if(role==='image')set(pr,'jc',{val:'center'});
+    if(role==='body'||role==='reference')set(pr,'widowControl',{val:0});
+    if(role==='index'||role==='indexTitle'){
+      set(pr,'keepNext',{val:+(role==='indexTitle')});set(pr,'keepLines',{val:1});
+      set(pr,'jc',{val:role==='index'?'left':'center'});
+      child(pr,'pStyle')?.remove();
+      const tabs=set(pr,'tabs');tabs.replaceChildren();set(tabs,'tab',{val:'right',pos:width-60,leader:'dot'});
+    }
+    if(meta.english.has(p))set(pr,'jc',{val:'center'});
+    if(role==='appendix')set(pr,'jc',{val:'left'});
+    if(meta.small.has(p)||role==='index'||role==='indexTitle'||meta.english.has(p)){
+      for(const r of all(p,'r')){
+        const rp=set(r,'rPr');set(rp,'b',{val:+(role==='indexTitle'||p===Array.from(meta.english)[0])});
+        set(rp,'i',{val:0});
+        for(const k of ['sz','szCs'])set(rp,k,{val:2*(role==='index'?v[39]||9:v[28]||10)});
+        if(meta.small.has(p))child(rp,'vertAlign')?.remove();
+      }
+    }
+    if(degree&&i<start)for(const br of all(p,'br'))br.remove();
+    if(role==='figure'){
+      for(let j=i-1;j>=start&&roles[j]==='blank';j--)set(set(ps[j],'pPr'),'keepNext',{val:1});
+    }
+  }
+  for(const p of ps.slice(0,through+1)){
+    if(!txt(p)&&!p.querySelector('drawing,pict,object,br,fldChar,footnoteReference,oMath')){
+      set(set(p,'pPr'),'spacing',{line:1,lineRule:'exact',before:0,after:0});
+    }
+  }
+  const front=split(ps[start-1],1,true);
   for(const ref of Array.from(end.children).filter(n=>['headerReference','footerReference'].includes(n.localName)))front.insertBefore(ref.cloneNode(true),front.firstChild);
   let tail=body.lastElementChild.previousElementSibling;
   if(v[10]&&tail?.localName==='tbl'){
@@ -177,21 +249,44 @@ export async function formatConference(bytes,profile,selected,preview,progress){
     set(set(tail,'pPr'),'spacing',{line:1,lineRule:'exact'});
   }
   const balanced=v[10]&&tail?.localName==='p';
-  if(balanced)split(tail,2,true);
-  section(end,balanced?1:2,gap,page,height,m,true);
+  for(const [drawing,copy] of drawings)drawing.replaceWith(copy);
+  const prior=new Map(ps.map((p,i)=>[p,i]));
+  const span=insertSpans(flow,split,set,available);
+  const positions=Array.from(body.children).filter(p=>p.localName==='p').map(p=>prior.get(p));
+  if(balanced)split(tail,span.columns,true);
+  section(end,balanced?1:span.columns,gap,page,height,m,true);
   for(const t of all(body,'tbl')){
-    const pr=set(t,'tblPr');set(pr,'tblW',{w:width,type:'dxa'});set(pr,'tblInd',{w:0,type:'dxa'});set(pr,'tblLayout',{type:'fixed'});
+    const spanWidth=flow.tables.has(t)?available:width;
+    const pr=set(t,'tblPr');set(pr,'tblW',{w:spanWidth,type:'dxa'});set(pr,'tblInd',{w:0,type:'dxa'});set(pr,'tblLayout',{type:'fixed'});
     const cols=all(t,'gridCol'),sum=cols.reduce((s,n)=>s+Number(attr(n,'w')),0);
-    if(sum)for(const n of cols)n.setAttributeNS(W,'w:w',Math.round(width*Number(attr(n,'w'))/sum));
+    if(sum)for(const n of cols)n.setAttributeNS(W,'w:w',Math.round(spanWidth*Number(attr(n,'w'))/sum));
+    if(flow.tables.has(t)){
+      set(pr,'jc',{val:'center'});
+      for(const side of ['left','right'])set(set(pr,'tblCellMar'),side,{type:'dxa',w:28});
+      for(const row of all(t,'tr')){
+        const rp=set(row,'trPr');set(rp,'cantSplit',{val:1});
+        for(const h of all(rp,'trHeight'))h.remove();
+      }
+    }
     for(const cell of all(t,'tc')){
       const cp=set(cell,'tcPr');set(cp,'tcW',{type:'auto',w:0});
-      for(const p of all(cell,'p'))style(p,'cell',c);
+      for(const p of all(cell,'p')){
+        style(p,'cell',c);
+        if(flow.tables.has(t)){
+          set(set(p,'pPr'),'jc',{val:txt(p).length<20?'center':'left'});
+          if(cols.length>=9)for(const sz of [...all(p,'sz'),...all(p,'szCs')])if(+attr(sz)>18)sz.setAttributeNS(W,'w:val','18');
+        }
+      }
     }
   }
+  for(const p of all(doc,'p'))if(!child(p,'pPr')&&txt(p)&&!p.closest('drawing,pict'))style(p,'body',c);
   for(const drawing of all(doc,'drawing')){
+    const host=drawing.closest('p');
+    if(groups.has(host))continue;
     const extent=drawing.getElementsByTagNameNS('*','extent')[0];
     if(!extent)continue;
-    const factor=Math.min(1,width*635/Number(extent.getAttribute('cx')));
+    const factor=Math.min(1,(flow.wide.has(host)?available:width)*635/Number(extent.getAttribute('cx')),
+      (height-m.top-m.bottom-700)*635/Number(extent.getAttribute('cy')));
     if(factor<1)for(const el of [extent,...drawing.getElementsByTagNameNS('*','ext')])for(const k of ['cx','cy'])if(el.hasAttribute(k))el.setAttribute(k,Math.round(el.getAttribute(k)*factor));
   }
   let pageFields=false,unresolved=false;
@@ -224,23 +319,26 @@ export async function formatConference(bytes,profile,selected,preview,progress){
     zip.file('word/settings.xml',save(settings));
   }
   const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
-  await verifyOriginal(bytes,blob,[],false,true);
+  await verifyOriginal(bytes,blob,[],false,true,frontOrder);
   changes.push('下載檔已逐段比對原稿文字、數字、表格、公式與媒體。');
-  const pages=v[10]||v[12]?await proof(blob,progress):[];
+  const pages=v[10]||v[12]||degree?await proof(blob,progress):[];
   const downloaded=await JSZip.loadAsync(await blob.arrayBuffer());
   const checked=parse(await downloaded.file('word/document.xml').async('string'));
-  const checkedPs=Array.from(all(checked,'body')[0].children).filter(n=>n.localName==='p').slice(0,ps.length);
+  const checkedPs=Array.from(all(checked,'body')[0].children).filter(n=>n.localName==='p').filter((_,i)=>positions[i]!==undefined);
   if(checked.querySelector('parsererror')||all(checked,'sz').some(n=>attr(n)==='NaN'))throw Error('輸出格式無效，已停止下載。');
-  const result=await audit({doc:checked,zip:downloaded,v,c,roles,ps:checkedPs,pages,width,gap,balanced,front:all(checked,"sectPr")[0],start,m,pageFields,unresolved});
+  const result=await audit({degree,doc:checked,zip:downloaded,v,c,roles,ps:checkedPs,pages,width,gap,balanced,front:all(checked,"sectPr")[0],start,m,pageFields,unresolved});
   return {start,changes,locations,warnings:result.rows.filter(r=>['不符','待確認'].includes(r.status)).map(r=>r.name+'　'+r.where+'　'+r.actual),blob,...result};
 }
 
-async function audit({doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,m,pageFields,unresolved}){
+async function audit({degree,doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,m,pageFields,unresolved}){
   const ids=k=>roles.flatMap((x,i)=>x===k?[i]:[]);
   const locate=i=>{
-    const needle=txt(ps[i]).replace(/\s/g,'').slice(0,14),n=needle&&pages.findIndex(p=>p.text.includes(needle));
+    const needle=txt(ps[i]).replace(/\s/g,'').slice(0,18);
+    const hits=pages.flatMap((p,j)=>needle&&p.text.includes(needle)?[j]:[]);
+    const n=roles[i]==='index'?hits[0]:hits.at(-1);
     return (needle&&n>=0?'第 '+(n+1)+' 頁 ':'')+'第 '+(i+1)+' 段';
   };
+  const notices=[];
   const rows=labels.map((name,i)=>({id:i+1,name,expected:Array.isArray(v[i+1])?v[i+1].join('–'):String(v[i+1]??''),actual:'',where:'全文',status:v[i+1]!=null?'待確認':'未指定'}));
   const check=(id,ok,actual,where='全文')=>{
     const row=rows[id-1];if(!row.expected)return;
@@ -253,15 +351,19 @@ async function audit({doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,
   const equal=!!cols&&+attr(child(cols,'cols'),'space')===gap;
   check(7,equal&&(/字元/.test(v[7])?Math.abs(width/gap-parseFloat(v[7])/parseFloat(v[8]))<.05:Math.abs(width-cm(v[7]))<5),(width/cm(1)).toFixed(3)+' cm');
   check(8,equal,(gap/cm(1)).toFixed(3)+' cm');
-  check(9,all(doc,'p').filter(p=>txt(p)).every(p=>+attr(child(child(p,'pPr'),'spacing'),'line')===Math.round(v[9]*240)),v[9]+' 倍');
+  const prose=all(doc,'p').filter(p=>txt(p)&&!p.closest('txbxContent')&&
+    !all(p,'drawing').length);
+  check(9,prose.every(p=>+attr(child(child(p,'pPr'),'spacing'),'line')===Math.round(v[9]*240)),v[9]+' 倍');
   const last=pages.at(-1),delta=last?Math.abs(last.left-last.right):Infinity;
   check(10,balanced&&delta<=(v[28]||10)*2.5,Number.isFinite(delta)?'兩欄末行相差 '+delta.toFixed(1)+' pt':'末頁僅一欄','第 '+pages.length+' 頁');
-  check(11,!unresolved&&!all(doc,'instrText').some(n=>/\bPAGE\b/i.test(n.textContent))||null,pageFields?'已隱藏動態頁碼，保留頁首頁尾文字':'無頁碼欄位');
-  check(12,pages.length>0&&pages.length<=v[12],pages.length+' 頁'+(pages.length>v[12]&&c.fee?'，超頁費 '+(pages.length-v[12])*c.fee+' 元':''));
+  const linked=allS.some(s=>all(s,'footerReference').length||all(s,'headerReference').length);
+  check(11,(!linked||!unresolved)&&!all(doc,'instrText').some(n=>/\bPAGE\b/i.test(n.textContent))||null,pageFields?(linked?'已隱藏動態頁碼，保留頁首頁尾文字':'未連結原稿頁碼欄位'):'無頁碼欄位');
+  if(v[12])notices.push('篇幅另列：瀏覽器估計 '+pages.length+' 頁，規範 '+v[12]+' 頁，超出 '+Math.max(0,pages.length-v[12])+' 頁。');
+  check(12,pages.length>0&&pages.length<=v[12],'瀏覽器估計 '+pages.length+' 頁，Word 分頁可能不同');
   const runs=p=>all(p,'r').filter(r=>txt(r));
   const fmt=(id,k,test,detail)=>{
     const indices=ids(k),bad=indices.filter(i=>!test(ps[i],i));
-    check(id,indices.length>0&&!bad.length,indices.length?detail+'，'+(indices.length-bad.length)+'/'+indices.length:'未找到對應內容',(bad.length?bad:indices).map(locate).join('、')||'全文');
+    check(id,indices.length>0&&!bad.length,indices.length?detail+'，'+(indices.length-bad.length)+'/'+indices.length:'未找到對應內容',(bad.length?bad.map(locate).join('、'):indices.length>1?locate(indices[0])+' 至 '+locate(indices.at(-1)):indices.map(locate).join('、'))||'全文');
   };
   const center=p=>attr(child(child(p,'pPr'),'jc'))==='center';
   const type=(p,n,b,i)=>runs(p).length&&runs(p).every(r=>{
@@ -275,12 +377,20 @@ async function audit({doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,
   const sup=k=>ids(k).flatMap(i=>runs(ps[i]).filter(r=>attr(all(r,'vertAlign')[0])==='superscript').map(txt));
   const a=sup('author'),u=sup('unit');
   check(17,a.length>0&&a.every(x=>u.includes(x))&&u.every(x=>a.includes(x)),a.join(',')+' ／ '+u.join(','),'作者及單位');
-  check(20,!!cols&&front.parentElement.parentElement===ps[start-1],v[20],locate(start));
+
   for(const [id,k] of [[21,'abstract'],[29,'h1'],[30,'h2'],[37,'thanks']])fmt(id,k,p=>type(p,k==='h2'?v[30]:v[29],true)&&attr(child(child(p,'pPr'),'jc'))===(k==='h2'||k==='h1'&&c.left?'left':'center'),'標題格式');
-  const ab=Math.max(roles.indexOf('abstract'),roles.indexOf('inlineAbstract')),key=roles.indexOf('keywords');
+  const ab=roles.findIndex(r=>r==='abstract'||r==='inlineAbstract'),key=roles.indexOf('keywords');
+  const normalized=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
+  const firstPage=normalized(pages[0]?.text||'');
+  const onFirst=ab>=0&&key>ab&&ps.slice(ab,key+1).every(p=>{
+    const s=normalized(txt(p));return !s||firstPage.includes(s.slice(0,8))&&firstPage.includes(s.slice(-8));
+  });
+  if(pages.length)notices.push(onFirst?'首頁已定位摘要與關鍵詞。':'首頁未能完整定位摘要及關鍵詞，未刪減原稿。');
+  check(20,!!cols&&front.parentElement.parentElement===ps[start-1]&&(!pages.length||onFirst),v[20],locate(start));
   if(v[22]){
     const s=ab>=0?ps.slice(roles[ab]==='inlineAbstract'?ab:ab+1,key>ab?key:roles.indexOf('h1')).map(txt).join(' ').replace(/^(摘要|abstract)[:：]/i,''):'';
     const count=(s.match(/[\u3400-\u9fff]|[A-Za-z0-9]+(?:[-.][A-Za-z0-9]+)*/g)||[]).length;
+    notices.push('摘要另列：'+count+' 字（不含標點），上限 '+v[22][1]+' 字，超出 '+Math.max(0,count-v[22][1])+' 字。');
     check(22,count>0&&count>=v[22][0]&&count<=v[22][1],count+' 字（不含標點）',ab>=0?locate(ab):'未找到摘要');
   }
   const words=key<0?'':txt(ps[key]).replace(kw,'').trim(),parts=words.split(/[;；,，、]/).filter(x=>x.trim());
@@ -288,13 +398,16 @@ async function audit({doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,
   check(23,parts.length>0&&parts.length<=v[23],parts.length+' 個',where);
   check(24,!!words&&words.split(v[24]).length===parts.length,'原文分隔符號 '+(words.match(/[;；,，、]/g)||[]).join(''),where);
   fmt(25,'keywords',p=>attr(all(p,'b')[0])==='1','標籤粗體');
-  for(const [id,k] of [[26,'eastAsia'],[27,'ascii']])check(id,all(doc,'r').filter(r=>txt(r)).every(r=>attr(all(r,'rFonts')[0],k)===v[id]),v[id]);
+  for(const [id,k] of [[26,'eastAsia'],[27,'ascii']])check(id,prose.flatMap(runs).every(r=>attr(all(r,'rFonts')[0],k)===v[id]),v[id]);
   fmt(28,'body',p=>type(p,v[28],false,false),v[28]+' pt');
   fmt(31,'h1',p=>['beforeLines','afterLines'].every(k=>attr(child(child(p,'pPr'),'spacing'),k)==='100'),'前後一行');
   const numbered=['h1','h2','figure','table','equation'],bad=[];
   for(const k of numbered)for(const i of ids(k))if(!/[0-9]/.test(txt(ps[i]))||/[０-９]/.test(txt(ps[i])))bad.push(i);
   check(32,ids('h1').length>0&&!bad.length,bad.length?'原稿編號需確認':'半形數字',bad.map(locate).join('、')||'標題與圖表公式');
-  fmt(33,'figure',(p,i)=>center(p)&&type(p,v[33],false,false)&&roles[i-1]==='image','圖下置中');
+  fmt(33,'figure',(p,i)=>{
+    let j=i-1;while(j>=0&&roles[j]==='blank')j--;
+    return center(p)&&type(p,v[33],false,false)&&roles[j]==='image';
+  },'圖下置中');
   fmt(34,'table',p=>center(p)&&type(p,v[34],false,false)&&p.nextElementSibling?.localName==='tbl','表上置中');
   const wrong=[];
   for(const k of ['figure','table','equation'])ids(k).forEach((i,n)=>{
@@ -309,6 +422,7 @@ async function audit({doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,
       if(![i,i+1].some(j=>ps[j]&&(j===i||!['figure','table'].includes(roles[j]))&&/(?:來源|source)\s*[:：]\s*\S/i.test(txt(ps[j]))))missing.push(i);
     }
     for(const d of all(doc,'drawing')){
+      if(!d.getElementsByTagNameNS('*','blip').length)continue;
       const id=d.getElementsByTagNameNS('*','blip')[0]?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','embed');
       const target=Array.from(rel.documentElement.children).find(n=>n.getAttribute('Id')===id)?.getAttribute('Target');
       const ext=d.getElementsByTagNameNS('*','extent')[0];
@@ -319,10 +433,13 @@ async function audit({doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,
     }
     check(36,missing.length?false:dpi.length&&Math.min(...dpi)>=150?true:null,'最低有效解析度 '+(dpi.length?Math.min(...dpi):'未知')+' dpi，缺來源 '+missing.length+' 處。來源真實性未驗證',missing.map(locate).join('、')||'圖表');
   }
-  const thanks=roles.indexOf('thanks'),funding=ps.map(txt).join(' ');
+  const thanks=roles.indexOf('thanks'),funding=thanks<0?'':ps.slice(thanks,thanks+8).map(txt).join(' ');
   check(38,/科技部|國科會|MOST|NSTC/i.test(funding)?/(?:MOST|NSTC|計畫編號|計劃編號)\s*[:：]?\s*[A-Z0-9-]*\d{3}/i.test(ps.slice(thanks>=0?thanks:ps.length).map(txt).join(' ')):null,'計畫編號檢核',thanks>=0?locate(thanks):'致謝');
   fmt(39,'reference',p=>type(p,v[39],false),v[39]+' pt');
   fmt(40,'reference',(p,i)=>txt(p).startsWith('['+(ids('reference').indexOf(i)+1)+']')&&attr(child(child(p,'pPr'),'ind'),'hanging')==='300'&&txt(p).split(/[,，]/).length>=3&&(!publicationRange(txt(p))||runs(p).some(r=>attr(all(r,'i')[0])==='1')),'序號、縮排、期刊或書名及欄位分隔');
-  const passed=rows.filter(r=>r.status==='符合').length,total=rows.filter(r=>r.expected).length;
-  return {rows,conferenceScore:{automatic:passed+'/'+total+'（'+(100*passed/total).toFixed(1)+'%）',recognition:total+'/40（'+(total*2.5)+'%）'}};
+  const limits=new Set([12,22]);
+  for(const row of rows)if(limits.has(row.id)&&row.expected)row.status=row.status==='符合'?'另列・符合':'另列・超出或不足';
+  const rated=rows.filter(r=>r.expected&&!limits.has(r.id));
+  const passed=rated.filter(r=>r.status==='符合').length,total=rated.length,recognized=rows.filter(r=>r.expected).length;
+  return {rows,conferenceScore:{notices,automatic:passed+'/'+total+'（'+(100*passed/total).toFixed(1)+'%）',recognition:recognized+'/40（'+(recognized*2.5)+'%）'}};
 }
