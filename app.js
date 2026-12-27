@@ -208,7 +208,7 @@ if(conf){
   output=result.blob;
   $('#pdf-result').textContent=[...result.conferenceScore.notices,...result.conferenceScore.manual].join('　');
   $('#audit-score').textContent='研討會雙欄 · 辨識 '+result.conferenceScore.recognition+'　自動排版符合 '+result.conferenceScore.automatic;
-  $('#audit-items').replaceChildren(...rows.filter(r=>r.expected).map(r=>{const p=document.createElement('p');p.textContent=r.id+' '+r.name+'　'+r.status+'　'+r.where;return p}));
+  $('#audit-items').replaceChildren(...rows.filter(r=>r.expected).map(r=>{const p=document.createElement('p');p.textContent=r.id+' '+r.name+'　'+r.status+'　'+r.where;return p}),...result.conferenceScore.locations.map(t=>{const p=document.createElement('p');p.textContent=t;return p}));
 }
 if(pageSource){
   try{await applyPageProof(pageSource,reportData,++proofRun,!!automaticProof);}

@@ -61,6 +61,7 @@ export async function createLayoutReport({original,source,date,start,changes,set
     paragraph('辨識率涵蓋 40 項；排版達成率分母為 '+scores.total+' 項，'+scores.separate+'。'),
     paragraph('審定書　'+attachment.status+'　｜　'+attachment.where,{bold:true,color:'843C1A'})]),
     heading('逐項檢核'),matrix(rows),
+    ...(conferenceScore?.locations?.length?[heading('圖表與續表位置（瀏覽器量測）'),...conferenceScore.locations.map(t=>paragraph(t,{size:19,after:6}))]:[]),
     heading('套用設定與依據'),
     ...settings.map(s=>paragraph(s.label+'　'+s.value+'　｜　'+(s.evidence||'使用者指定'))),
     heading('實際修改'),...(changes.length?changes:['選取的設定與原檔一致。']).map(t=>paragraph(t)),

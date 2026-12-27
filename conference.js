@@ -1,3 +1,4 @@
+import {readConferencePages,conferenceLocations} from './conference-locations.js';
 import {embeddedCaptions,bibHeading,referenceLists,sequenceIssues,sourceNotes,scoreConference} from './conference-checks.js';
 import {arrangeFront,reconcileSections,planSpans,inlinePicture,insertSpans} from './conference-flow.js';
 import {labels,keys} from './conference-rules.js';
@@ -134,20 +135,13 @@ function section(s,n,gap,page,height,m,continuous){
   child(s,'docGrid')?.remove();
 }
 async function proof(blob,progress){
-  const {conferencePreview}=await import('./browser-pagination.js?v=assets2');
-  const pdf=await conferencePreview(blob,progress);
+  const {conferencePreview}=await import('./browser-pagination.js?v=conferenceAnchors');
+  const pdf=await conferencePreview(blob,progress,true);
   const js=await import('./vendor/pdf.mjs');
   js.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;
   const file=await js.getDocument({data:new Uint8Array(await pdf.arrayBuffer()),isEvalSupported:false}).promise;
   try{
-    const pages=[];
-    for(let i=1;i<=file.numPages;i++){
-      const p=await file.getPage(i),mid=p.view[2]/2;
-      const runs=(await p.getTextContent()).items.filter(t=>t.str.trim());
-      const bottom=side=>Math.min(...runs.filter(t=>(t.transform[4]+t.width/2<mid)===side).map(t=>t.transform[5]));
-      pages.push({left:bottom(true),right:bottom(false),text:runs.map(t=>t.str).join('').replace(/\s/g,'')});
-    }
-    return pages;
+    return await readConferencePages(file);
   }finally{await file.destroy()}
 }
 export async function formatConference(bytes,profile,selected,preview,progress){
@@ -331,16 +325,16 @@ export async function formatConference(bytes,profile,selected,preview,progress){
   const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
   await verifyOriginal(bytes,blob,[],false,true,frontOrder,bracketLists);
   changes.push('下載檔已逐段比對原稿文字、數字、表格、公式與媒體。');
-  const pages=v[10]||v[12]||degree?await proof(blob,progress):[];
+  const {pages,layout}=v[10]||v[12]||degree?await proof(blob,progress):{pages:[]};
   const downloaded=await JSZip.loadAsync(await blob.arrayBuffer());
   const checked=parse(await downloaded.file('word/document.xml').async('string'));
   const checkedPs=Array.from(all(checked,'body')[0].children).filter(n=>n.localName==='p').filter((_,i)=>positions[i]!==undefined);
   if(checked.querySelector('parsererror')||all(checked,'sz').some(n=>attr(n)==='NaN'))throw Error('輸出格式無效，已停止下載。');
-  const result=await audit({degree,doc:checked,zip:downloaded,v,c,roles,ps:checkedPs,pages,width,gap,balanced,front:all(checked,"sectPr")[0],start,m,pageFields,unresolved});
+  const result=await audit({degree,doc:checked,zip:downloaded,v,c,roles,ps:checkedPs,pages,layout,width,gap,balanced,front:all(checked,"sectPr")[0],start,m,pageFields,unresolved});
   return {start,changes,locations,warnings:result.rows.filter(r=>['不符','待確認'].includes(r.status)).map(r=>r.name+'　'+r.where+'　'+r.actual),blob,...result};
 }
 
-async function audit({degree,doc,zip,v,c,roles,ps,pages,width,gap,balanced,front,start,m,pageFields,unresolved}){
+async function audit({degree,doc,zip,v,c,roles,ps,pages,layout,width,gap,balanced,front,start,m,pageFields,unresolved}){
   const embedded=embeddedCaptions(doc);
   const visible=new Map([...embedded].filter(([p])=>!p.closest('Fallback')||!Array.from(p.closest('AlternateContent')?.getElementsByTagNameNS('*','Choice')||[]).some(n=>txt(n).includes(txt(p)))));
   const ordered=new Map(ps.map((p,i)=>[p,roles[i]]));
@@ -348,15 +342,8 @@ async function audit({degree,doc,zip,v,c,roles,ps,pages,width,gap,balanced,front
   const captions=all(doc,'p').filter(p=>ordered.has(p));
   const kinds=captions.map(p=>ordered.get(p));
   const ids=k=>roles.flatMap((x,i)=>x===k?[i]:[]);
-  const locate=i=>{
-    const paragraph=typeof i==='number'?ps[i]:i;
-    const needle=txt(paragraph).replace(/\s/g,'').slice(0,18);
-    const tag=typeof i==='number'?'':needle.match(/^(?:圖|表|table|fig(?:ure)?\.?)\d+(?:[-.]\d+)*/i)?.[0];
-    const hits=pages.flatMap((p,j)=>needle&&p.text.includes(needle)?[j]:[]);
-    const n=(roles[i]==='index'||i<=roles.indexOf('keywords')||roles[i]==='thanks')?hits[0]:hits.at(-1);
-    return (needle&&n>=0?'估第 '+(n+1)+' 頁 ':'')+(typeof i==='number'?'第 '+(i+1)+' 段':tag||needle);
-  };
-  const notices=[];
+  const {locate,lines,issues}=conferenceLocations(doc,ps,roles,visible,layout);
+  const notices=layout?['頁碼依量測副本定位。續號按表題出現順序排列，「續下頁」標出原稿註記，「跨頁」標出表格實際延續的位置。',...issues]:[];
   const rows=labels.map((name,i)=>({id:i+1,name,expected:Array.isArray(v[i+1])?v[i+1].join('–'):String(v[i+1]??''),actual:'',where:'全文',status:v[i+1]!=null?'待確認':'未指定'}));
   const check=(id,ok,actual,where='全文')=>{
     const row=rows[id-1];if(!row.expected)return;
@@ -493,7 +480,16 @@ async function audit({degree,doc,zip,v,c,roles,ps,pages,width,gap,balanced,front
   separate(32,bad.length?'保留原號':'缺資料',bad.length?'原有章節或圖表編號非半形阿拉伯數字':'未找到章標題');
   separate(35,wrong.length?'保留原號':'缺資料');
   separate(38,'缺資料',/科技部|國科會|MOST|NSTC/i.test(funding)?'未找到計畫編號':'未見相關補助聲明，是否適用不明');
+  if(layout){
+    for(const id of [33,34]){
+      const row=rows[id-1];
+      if(row.expected&&row.status==='符合'&&issues.some(t=>id===33?/^(圖|fig)/i.test(t):/^(表|table)/i.test(t))){
+        row.status='待確認';row.actual+='，頁面定位有異常';
+      }
+    }
+  }
   const conferenceScore=scoreConference(rows,notices);
+  conferenceScore.locations=lines;
   for(const row of rows)if(row.note&&row.status==='符合')row.status='格式符合・資料另列';
   return {rows,conferenceScore};
 }

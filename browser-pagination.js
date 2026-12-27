@@ -227,9 +227,55 @@ function stabilizeObjects(doc,bodyStart){
     }
   }
 }
+// Empirical single-spacing and tracking for the Kai -> Noto proof.
+// Units are 240ths of a line and twentieths of a point. Grid fragments
+// below 5 pt come from merged columns, not actual text columns.
+function conferenceTableMetrics(table){
+  const grid=nodes(table,'gridCol'),cols=grid.length;
+  const cells=nodes(table,'tc'),short=cells.every(c=>text(c).length<=10);
+  const fragments=grid.filter(c=>Number(get(c,'w'))<100).length;
+  if(short&&(cols===6||cols===7))return [204,-9];
+  if(cols===7&&nodes(table,'tblHeader').length)return [224,-9];
+  if(fragments>=4)return [279,0];
+  if(fragments===3)return [202,0];
+  if(cols<9&&nodes(table,'p').length>cells.length*1.3)return [236,-9];
+  if(cols>12)return [208,0];
+  if(cols>10)return [230,0];
+  if(cols>=9)return [220,0];
+  return [cols===8?230:211,-9];
+}
+
+function calibrateConferenceProof(doc){
+  const metrics=new Map(nodes(doc,'tbl').map(t=>[t,conferenceTableMetrics(t)]));
+  let section='front';
+  for(const p of nodes(doc,'p')){
+    const pr=first(p,'pPr');if(!pr)continue;
+    const sp=first(pr,'spacing'),table=p.closest('tbl');
+    const t=key(text(p)),instructions=nodes(p,'instrText');
+    if(!table&&!instructions.length){
+      if(t==='目錄')section='contents';
+      else if(t==='參考文獻')section='references';
+      else if(t.startsWith('附錄'))section='appendix';
+      else if(/^第.{1,3}章/.test(t))section='body';
+    }
+    if(instructions.some(n=>/\bPAGEREF\b/.test(n.textContent))){
+      for(const tab of nodes(pr,'tab'))if(get(tab,'val')==='right')put(tab,'pos',Math.round(get(tab,'pos')*.93));
+    }
+    if(get(sp,'lineRule')!=='auto'||get(sp,'line')!=='240')continue;
+
+    const sections={front:[240,0],contents:[150,-6],body:[232,-9],references:[220,-9],appendix:[212,-9]};
+    const [line,tracking]=table&&section!=='appendix'?metrics.get(table):sections[section];
+    put(sp,'line',line);
+    for(const r of nodes(p,'r')){
+      const prop=first(r,'rPr'),x=prop&&first(prop,'spacing');
+      if(x)put(x,'val',tracking);
+    }
+  }
+}
+
 // Fetch the four public assets concurrently. The service worker reads the
 // compressed engine files from this cache when the converter starts.
-export async function conferencePreview(blob,progress){
+export async function conferencePreview(blob,progress,measure=false){
   const fonts=await loadPaginationAssets(progress);
   progress('正在量測研討會版面及末頁兩欄…');
   // Only adjust the substitute font in the browser proof. The DOCX keeps
@@ -256,17 +302,12 @@ export async function conferencePreview(blob,progress){
     }
     last=sect;empty=true;
   }
-  // Approximate Kai single spacing and right tabs in the fallback font only.
+  // Word and the fallback font break very differently in narrow merged
+  // cells. Only calibrate the proof, never the submitted DOCX.
   if(merged&&nodes(d,'rFonts').some(f=>['標楷體','DFKai-SB'].includes(get(f,'eastAsia')))){
-    for(const p of nodes(d,'p')){
-      const pr=first(p,'pPr');if(!pr)continue;
-      const sp=first(pr,'spacing');
-      if(get(sp,'lineRule')==='auto'&&get(sp,'line')==='240')put(sp,'line',p.closest('tc')?'233':'232');
-      if(nodes(p,'instrText').some(n=>/\bPAGEREF\b/.test(n.textContent))){
-        for(const t of nodes(pr,'tab'))if(get(t,'val')==='right')put(t,'pos',Math.round(get(t,'pos')*.93));
-      }
-    }
+    calibrateConferenceProof(d);
   }
+  if(measure)addMeasurementBookmarks(d);
   z.file('word/document.xml',serialize(d));
   const bytes=await zipBytes(z);
   try{return await render(bytes,fonts,false,false,45000)}
