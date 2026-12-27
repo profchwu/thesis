@@ -166,7 +166,7 @@ function verifyBody(source,target,updates,allowRunSplit){
   }
   return {changed,entries,merged,notices,headers};
 }
-export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,allowRunSplit=false,frontOrder=null){
+export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,allowRunSplit=false,frontOrder=null,bracketLists=[]){
   const [original,result]=await Promise.all([JSZip.loadAsync(bytes),JSZip.loadAsync(await blob.arrayBuffer())]);
   const main='word/document.xml';
   const [a,b]=await Promise.all([read(original,main),read(result,main)]);
@@ -219,6 +219,14 @@ export async function verifyOriginal(bytes,blob,updates=[],correctTable41=false,
     const [x,y]=await Promise.all([read(original,name),read(result,name)]);
     if(name==='word/numbering.xml'){
       const labels=d=>Array.from(d.querySelectorAll('lvlText,numFmt,start,startOverride,abstractNumId')).map(n=>[n.localName,val(n)]);
+      // Only the brackets on verified, dedicated bibliography lists may change.
+      for(const def of direct(x.documentElement,'abstractNum')){
+        if(!bracketLists.includes(val(def,'abstractNumId')))continue;
+        for(const level of direct(def,'lvl')){
+          const mark=direct(level,'lvlText')[0];
+          if(val(level,'ilvl')==='0'&&val(direct(level,'numFmt')[0])==='decimal'&&/^%1[.、)]?$/.test(val(mark)))mark.setAttributeNS(W,'w:val','[%1]');
+        }
+      }
       if(!same(labels(x),labels(y)))fail(name);
     }
     if(!same(content(x),content(y)))fail(name);

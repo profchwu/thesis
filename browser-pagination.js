@@ -241,6 +241,32 @@ export async function conferencePreview(blob,progress){
     if(!pr||first(pr,'spacing')||!['標楷體','DFKai-SB'].includes(get(first(pr,'rFonts'),'eastAsia'))||!/[一-鿿]/.test(text(r)))continue;
     const track=make(d,'spacing');put(track,'val','-9');pr.append(track);
   }
+
+  let merged=false;
+  // Empty two-column sections between adjacent full-width tables create
+  // phantom pages in the fallback renderer. Leave Word's sections intact.
+  const body=nodes(d,'body')[0];
+  let last,empty=true;
+  for(const block of Array.from(body.children)){
+    const sect=first(first(block,'pPr')||block,'sectPr');
+    if(block.localName==='tbl'||text(block).trim()||nodes(block,'drawing').length)empty=false;
+    if(!sect)continue;
+    if(empty&&last&&get(first(sect,'cols'),'num')==='2'&&get(first(last,'cols'),'num')==='1'&&get(first(sect,'type'),'val')==='continuous'){
+      last.remove();sect.remove();merged=true;
+    }
+    last=sect;empty=true;
+  }
+  // Approximate Kai single spacing and right tabs in the fallback font only.
+  if(merged&&nodes(d,'rFonts').some(f=>['標楷體','DFKai-SB'].includes(get(f,'eastAsia')))){
+    for(const p of nodes(d,'p')){
+      const pr=first(p,'pPr');if(!pr)continue;
+      const sp=first(pr,'spacing');
+      if(get(sp,'lineRule')==='auto'&&get(sp,'line')==='240')put(sp,'line',p.closest('tc')?'233':'232');
+      if(nodes(p,'instrText').some(n=>/\bPAGEREF\b/.test(n.textContent))){
+        for(const t of nodes(pr,'tab'))if(get(t,'val')==='right')put(t,'pos',Math.round(get(t,'pos')*.93));
+      }
+    }
+  }
   z.file('word/document.xml',serialize(d));
   const bytes=await zipBytes(z);
   try{return await render(bytes,fonts,false,false,45000)}

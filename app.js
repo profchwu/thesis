@@ -206,8 +206,8 @@ output=null;
 const pageSource=conf?null:automaticProof||$('#source-pages').files[0];
 if(conf){
   output=result.blob;
-  $('#pdf-result').textContent=result.conferenceScore.notices.join('　');
-  $('#audit-score').textContent='研討會雙欄 · 辨識 '+result.conferenceScore.recognition+'　符合 '+result.conferenceScore.automatic;
+  $('#pdf-result').textContent=[...result.conferenceScore.notices,...result.conferenceScore.manual].join('　');
+  $('#audit-score').textContent='研討會雙欄 · 辨識 '+result.conferenceScore.recognition+'　自動排版符合 '+result.conferenceScore.automatic;
   $('#audit-items').replaceChildren(...rows.filter(r=>r.expected).map(r=>{const p=document.createElement('p');p.textContent=r.id+' '+r.name+'　'+r.status+'　'+r.where;return p}));
 }
 if(pageSource){

@@ -56,7 +56,7 @@ export async function createLayoutReport({original,source,date,start,changes,set
     paragraph('論文排版報告書',{size:34,bold:true,color:'194938',after:64,keep:true}),
     paragraph(original+'　｜　'+date),paragraph('格式依據　'+source+'　｜　正文起點　第 '+(start+1)+' 段'),
     paragraph('排版檔案　'+outputNames(original).thesis),
-    ...(conferenceScore?[paragraph('研討會雙欄　規範辨識 '+scores.recognition+'　符合 '+scores.automatic,{bold:true}),...conferenceScore.notices.map(t=>paragraph(t,{bold:true,color:'843C1A'})),paragraph('篇幅與摘要長度另列，與未指定項目均不計入符合率。圖表來源僅檢查註記，正確性需由作者確認。')]:[
+    ...(conferenceScore?[paragraph('研討會雙欄　規範辨識 '+scores.recognition+'　自動排版符合 '+scores.automatic,{bold:true}),...conferenceScore.notices.map(t=>paragraph(t,{bold:true,color:'843C1A'})),paragraph('自動排版只計可套用的格式。篇幅、摘要長度、缺資料、須改原文及未指定項目不計入。'),...conferenceScore.manual.map(t=>paragraph(t,{color:'843C1A'}))]:[
     paragraph('格式辨識　'+scores.recognition+'　　 自動達成　'+scores.automatic+'　　 含人工確認　'+scores.achievement,{size:22,bold:true,color:'20573E',before:65}),
     paragraph('辨識率涵蓋 40 項；排版達成率分母為 '+scores.total+' 項，'+scores.separate+'。'),
     paragraph('審定書　'+attachment.status+'　｜　'+attachment.where,{bold:true,color:'843C1A'})]),
